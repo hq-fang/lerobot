@@ -2428,6 +2428,13 @@ def test_added_vocabulary_lookup_matches_the_concatenated_tables():
     assert torch.equal(torch.cat([embedding.embedding.grad, embedding.new_embedding.grad]), table.grad)
 
 
+def test_added_vocabulary_may_be_empty():
+    embedding = MolmoAct2Embedding(8, 0, 4)
+    torch.nn.init.normal_(embedding.embedding)
+
+    assert torch.equal(embedding(torch.tensor([[2, 5]])), embedding.embedding[[2, 5]][None])
+
+
 def test_bfloat16_policy_accumulates_added_vocabulary_gradients_in_float32():
     policy = object.__new__(MolmoAct2Policy)
     torch.nn.Module.__init__(policy)
