@@ -2386,6 +2386,31 @@ def test_joint_training_external_embeddings_use_active_autocast_dtype():
     assert inputs_embeds.dtype == torch.bfloat16
 
 
+def test_cross_attention_shares_context_between_flow_samples():
+    torch.manual_seed(0)
+    batch_size, num_flow_timesteps, horizon, context_length = 2, 3, 4, 5
+    attention = hf_molmoact2_modeling.ActionExpertCrossAttention(16, 4)
+    x = torch.randn(batch_size * num_flow_timesteps, horizon, 16)
+    context = torch.randn(batch_size, context_length, 4, 4)
+    mask = torch.zeros(batch_size, 1, 1, context_length)
+    mask[0, ..., :2] = torch.finfo(mask.dtype).min
+
+    def run(repeats):
+        attention.zero_grad()
+        inputs = [x.clone().requires_grad_(), context.clone().requires_grad_()]
+        kv = inputs[1].repeat_interleave(repeats, dim=0)
+        output = attention(inputs[0], kv_k=kv, kv_v=kv, attn_mask=mask.repeat_interleave(repeats, dim=0))
+        output.square().sum().backward()
+        gradients = [parameter.grad for parameter in attention.parameters() if parameter.grad is not None]
+        return [output, *(tensor.grad for tensor in inputs), *(grad.clone() for grad in gradients)]
+
+    for shared, repeated in zip(run(1), run(num_flow_timesteps), strict=True):
+        torch.testing.assert_close(shared, repeated)
+
+    with pytest.raises(ValueError, match="not a multiple"):
+        attention(x[:3], kv_k=context, kv_v=context)
+
+
 def test_bfloat16_parameter_policy_keeps_action_expert_float32():
     class DummyActionExpert(torch.nn.Module):
         def __init__(self):

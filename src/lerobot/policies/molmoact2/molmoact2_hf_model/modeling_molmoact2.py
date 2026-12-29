@@ -403,6 +403,13 @@ class ActionExpertCrossAttention(nn.Module):
             q = self.q_norm(q)
         q = q.transpose(1, 2)
         k = k.transpose(1, 2)
+        context_bsz = k.shape[0]
+        if context_bsz != bsz:
+            # Several flow samples attend to one context. Queries do not interact in cross-attention, so
+            # their positions are concatenated instead of repeating the keys and values.
+            if bsz % context_bsz != 0:
+                raise ValueError(f"Query batch {bsz} is not a multiple of the context batch {context_bsz}.")
+            q = q.reshape(context_bsz, -1, self.num_heads, self.head_dim)
         out = self._attention(q, k, v, attn_mask=attn_mask)
         out = out.reshape(bsz, tgt_len, self.hidden_size)
         return self.out_drop(self.out_proj(out))
