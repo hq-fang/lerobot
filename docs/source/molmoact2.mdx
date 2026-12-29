@@ -217,7 +217,9 @@ fine-tuning datasets, larger global batch sizes and full VLM fine-tuning
   parameters also have bf16 moments. Full fine-tuning lazily allocates one bf16
   compensation tensor for each gradient-bearing bf16 parameter so updates
   smaller than one parameter ULP are carried into later steps. This is not an
-  fp32 master copy. LoRA adapters, the action expert, and explicitly sensitive
+  fp32 master copy. The small added vocabulary, which holds the image tokens,
+  stays in fp32: thousands of image tokens add their gradients into a few of its
+  rows, and a bf16 sum would lose most of them. LoRA adapters, the action expert, and explicitly sensitive
   modules retain fp32 parameters and optimizer state; frozen VLM parameters in
   LoRA mode allocate no compensation tensor.
 - `policy.compile_model`: enables MolmoAct2's block-wise `torch.compile` path.

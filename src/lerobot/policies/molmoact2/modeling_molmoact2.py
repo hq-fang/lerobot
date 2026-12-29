@@ -176,6 +176,7 @@ if TYPE_CHECKING or _transformers_available:
     from .molmoact2_hf_model.configuration_molmoact2 import MolmoAct2Config as HFMolmoAct2Config
     from .molmoact2_hf_model.modeling_molmoact2 import (
         ActionExpertRMSNorm,
+        MolmoAct2Embedding,
         MolmoAct2ForConditionalGeneration,
         MolmoAct2RMSNorm,
         MolmoAct2RotaryEmbedding,
@@ -184,6 +185,7 @@ else:
     SAFE_WEIGHTS_INDEX_NAME = "model.safetensors.index.json"
     SAFE_WEIGHTS_NAME = "model.safetensors"
     ActionExpertRMSNorm = None
+    MolmoAct2Embedding = None
     HFMolmoAct2Config = None
     MolmoAct2ForConditionalGeneration = None
     MolmoAct2RMSNorm = None
@@ -871,8 +873,8 @@ class MolmoAct2Policy(PreTrainedPolicy):
         """Apply the fixed low-memory MolmoAct2 parameter-storage policy.
 
         Large text and vision matrices stay in bf16. The complete action
-        expert, norms, RoPE state, depth gates, and LoRA adapters use fp32
-        parameters and therefore fp32 Adam state when trainable. Eligible
+        expert, norms, RoPE state, depth gates, the added vocabulary, and LoRA
+        adapters use fp32 parameters and therefore fp32 Adam state when trainable. Eligible
         action-expert operators still execute in bf16 under autocast.
         """
         if self.config.dtype != torch.bfloat16:
@@ -901,6 +903,10 @@ class MolmoAct2Policy(PreTrainedPolicy):
         for module in self.model.modules():
             if isinstance(module, fp32_module_types):
                 module.to(dtype=torch.float32)
+            if isinstance(MolmoAct2Embedding, type) and isinstance(module, MolmoAct2Embedding):
+                # All image tokens of a batch add their gradients into a few rows of this small table. In bf16 the
+                # sum stops growing once it is a few hundred times larger than one token's share.
+                module.new_embedding.data = module.new_embedding.data.to(dtype=torch.float32)
             if isinstance(MolmoAct2RotaryEmbedding, type) and isinstance(module, MolmoAct2RotaryEmbedding):
                 module.to(dtype=torch.float32)
                 # ``original_inv_freq`` is an alias rather than a registered
