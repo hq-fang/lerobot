@@ -264,7 +264,9 @@ fine-tuning experiments.
   `policy.optimizer_action_expert_lr=5e-5` for the action expert.
 - LoRA VLM fine-tuning sets the VLM, vision, and connector LoRA parameter
   groups to `5e-5` when `policy.train_mode_vlm=lora`; the action expert is still
-  fully fine-tuned with `policy.optimizer_action_expert_lr`.
+  fully fine-tuned with `policy.optimizer_action_expert_lr`. In this mode
+  `policy.optimizer_lr`, `policy.optimizer_vit_lr`, and
+  `policy.optimizer_connector_lr` are ignored, with a warning when they are set.
 - Frozen-VLM fine-tuning uses `policy.train_mode_vlm=freeze`, trains only the
   action expert, and uses `policy.optimizer_action_expert_lr=5e-5`.
 - `policy.optimizer_grad_clip_norm` is applied independently to the LLM, vision
