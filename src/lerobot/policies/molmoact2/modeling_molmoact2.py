@@ -1821,10 +1821,17 @@ class MolmoAct2Policy(PreTrainedPolicy):
             output_hidden_states=False,
         )
         encoder_kv_states = backbone._extract_kv_states(outputs.past_key_values)
-        encoder_attention_mask = self._encoder_attention_mask_for_action_expert(
-            input_ids=model_inputs.get("input_ids"),
-            attention_mask=model_inputs.get("attention_mask"),
-        )
+        # Same rule as the plain path in predict_action_chunk: an original HF checkpoint has no
+        # saved outer action mode and keeps the mask of its own action mode.
+        if self._checkpoint_action_mode is None:
+            encoder_attention_mask = backbone._get_encoder_attention_mask(
+                model_inputs.get("input_ids"), model_inputs.get("attention_mask")
+            )
+        else:
+            encoder_attention_mask = self._encoder_attention_mask_for_action_expert(
+                input_ids=model_inputs.get("input_ids"),
+                attention_mask=model_inputs.get("attention_mask"),
+            )
         depth_gate, depth_mask = backbone._depth_gate_from_condition(
             input_ids=model_inputs.get("input_ids"),
             encoder_attention_mask=encoder_attention_mask,
