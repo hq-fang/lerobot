@@ -454,12 +454,12 @@ match your robot's camera configuration.
 Each checkpoint expects specific `observation.images.*` keys.
 If your robot cameras have different names, use `--rename_map` to map them:
 
-| Checkpoint                    | Camera keys            | Description              |
-| ----------------------------- | ---------------------- | ------------------------ |
-| MolmoAct2-LIBERO-LeRobot      | `image`, `wrist_image` | LIBERO sim cameras       |
-| MolmoAct2-BimanualYAM-LeRobot | `top`, `left`, `right` | YAM 3-camera setup       |
-| MolmoAct2-DROID-LeRobot       | `cam0`, `cam1`         | External + wrist         |
-| MolmoAct2-SO100_101-LeRobot   | `cam0`, `cam1`         | Primary + secondary view |
+| Checkpoint                    | Camera keys                                        | Description              |
+| ----------------------------- | -------------------------------------------------- | ------------------------ |
+| MolmoAct2-LIBERO-LeRobot      | `image`, `wrist_image`                             | LIBERO sim cameras       |
+| MolmoAct2-BimanualYAM-LeRobot | `top`, `left`, `right`                             | YAM 3-camera setup       |
+| MolmoAct2-DROID-LeRobot       | `exterior_1_left`, `exterior_2_left`, `wrist_left` | Two external + wrist     |
+| MolmoAct2-SO100_101-LeRobot   | `cam0`, `cam1`                                     | Primary + secondary view |
 
 Example with an SO-100 robot using top and side cameras:
 
