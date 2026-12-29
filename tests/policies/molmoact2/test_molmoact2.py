@@ -156,6 +156,27 @@ def test_molmoact2_scheduler_warmup_is_continuous_with_post_warmup_cosine():
     assert scheduler.lr_lambdas[0](599) == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("optimizer_lr", [1e-6, 1e-5, 5e-5])
+def test_molmoact2_scheduler_decays_every_group_to_a_tenth_by_default(optimizer_lr):
+    cfg = MolmoAct2Config(device="cpu", optimizer_lr=optimizer_lr, scheduler_decay_steps=20)
+    base_lrs = [optimizer_lr, cfg.optimizer_action_expert_lr]
+    optimizer = torch.optim.SGD(
+        [{"params": [torch.nn.Parameter(torch.zeros(1))], "lr": lr} for lr in base_lrs]
+    )
+    scheduler = cfg.get_scheduler_preset().build(optimizer, num_training_steps=20)
+
+    for _ in range(20):
+        optimizer.step()
+        scheduler.step()
+
+    assert [group["lr"] for group in optimizer.param_groups] == pytest.approx([0.1 * lr for lr in base_lrs])
+
+
+def test_molmoact2_scheduler_keeps_an_explicit_decay_lr():
+    cfg = MolmoAct2Config(device="cpu", optimizer_lr=5e-5, scheduler_decay_lr=1e-6)
+    assert cfg.get_scheduler_preset().decay_lr == 1e-6
+
+
 def test_molmoact2_scheduler_preserves_configured_clock_when_training_stops_early():
     parameter = torch.nn.Parameter(torch.ones(()))
     optimizer = torch.optim.AdamW([parameter], lr=1e-5)
