@@ -3628,6 +3628,11 @@ class MolmoAct2Model(MolmoAct2PreTrainedModel):
                 device=inputs_embeds.device,
             )
 
+        if position_ids is None and torch.is_tensor(attention_mask) and attention_mask.ndim == 2:
+            # The text model gets a 4D bias, so padding-invariant positions must be derived here.
+            position_ids = torch.clamp(torch.cumsum(attention_mask.to(torch.long), dim=-1) - 1, min=0)
+            position_ids = position_ids[:, -inputs_embeds.shape[1] :]
+
         if isinstance(attention_mask, dict):
             causal_mask_mapping = attention_mask
         else:

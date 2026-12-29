@@ -56,6 +56,7 @@ from lerobot.policies.molmoact2.modeling_molmoact2 import (
     _position_ids_from_attention_mask,
 )
 from lerobot.policies.molmoact2.molmoact2_hf_model import (
+    configuration_molmoact2 as hf_molmoact2_configuration,
     modeling_molmoact2 as hf_molmoact2_modeling,
 )
 from lerobot.policies.molmoact2.molmoact2_hf_model.modeling_molmoact2 import (
@@ -3637,6 +3638,101 @@ def test_discrete_predict_action_chunk_uses_hf_cached_generation_path():
     assert policy.model.index == 4
     assert actions.shape == (1, 1, 2)
     assert torch.equal(actions, torch.ones(1, 1, 2))
+
+
+def _tiny_hf_model() -> hf_molmoact2_modeling.MolmoAct2ForConditionalGeneration:
+    """A randomly initialized model with the released architecture's options and tiny sizes."""
+    heads = {"num_attention_heads": 2, "num_key_value_heads": 2, "head_dim": 8}
+    config = hf_molmoact2_configuration.MolmoAct2Config(
+        vit_config=hf_molmoact2_configuration.MolmoAct2VitConfig(
+            hidden_size=16, intermediate_size=16, num_hidden_layers=2, image_num_pos=4, **heads
+        ),
+        adapter_config=hf_molmoact2_configuration.MolmoAct2AdapterConfig(
+            vit_layers=(-1, -2), hidden_size=16, intermediate_size=16, text_hidden_size=32, **heads
+        ),
+        text_config=hf_molmoact2_configuration.MolmoAct2TextConfig(
+            hidden_size=32,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=8,
+            vocab_size=64,
+            additional_vocab_size=8,
+            qkv_bias=False,
+            num_hidden_layers=2,
+            intermediate_size=32,
+            use_qk_norm=True,
+            qk_norm_type="qwen3",
+            max_position_embeddings=64,
+            attn_implementation="sdpa",
+        ),
+        action_expert_config=hf_molmoact2_configuration.MolmoAct2ActionExpertConfig(
+            hidden_size=16, num_layers=2, num_heads=2, ffn_multiple_of=8, timestep_embed_dim=8
+        ),
+        max_action_horizon=2,
+        action_start_token_id=50,
+        action_end_token_id=51,
+        action_token_start_id=40,
+        num_action_tokens=8,
+        eos_token_id=52,
+    )
+    model = hf_molmoact2_modeling.MolmoAct2ForConditionalGeneration(config)
+    generator = torch.Generator().manual_seed(0)
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.copy_(torch.randn(parameter.shape, generator=generator) * parameter.shape[-1] ** -0.5)
+    return model.eval()
+
+
+@pytest.mark.parametrize("enable_cuda_graph", [False, True])
+def test_discrete_cached_decoding_matches_full_forward(enable_cuda_graph):
+    policy = object.__new__(MolmoAct2Policy)
+    torch.nn.Module.__init__(policy)
+    policy.config = MolmoAct2Config(
+        action_mode="discrete",
+        inference_action_mode="discrete",
+        dtype=torch.float32,
+        output_features={ACTION: PolicyFeature(type=FeatureType.ACTION, shape=(2,))},
+        discrete_generation_max_steps=8,
+        enable_inference_cuda_graph=enable_cuda_graph,
+        chunk_size=2,
+        n_action_steps=1,
+        device="cpu",
+    )
+    policy._checkpoint_action_mode = None
+    policy.model = _tiny_hf_model()
+    policy.action_tokenizer = _DummyActionTokenizer()
+    policy.eval()
+    # The second prompt is left-padded, as the processor does for a batch.
+    prompt = torch.tensor([[3, 4, 5, 6, 7, 8], [0, 0, 9, 10, 11, 12]])
+    attention_mask = (prompt != 0).long()
+    generated = torch.tensor([50, 41, 43, 51, 52])
+    decoded_logits = []
+
+    def force_generated_tokens(module, args, logits):
+        forced = torch.full_like(logits, -1e9)
+        forced[..., generated[len(decoded_logits)]] = 0.0
+        decoded_logits.append(logits[:, -1])
+        return forced
+
+    hook = policy.model.lm_head.register_forward_hook(force_generated_tokens)
+    policy.predict_action_chunk(
+        {
+            "input_ids": prompt,
+            "attention_mask": attention_mask,
+            "position_ids": _position_ids_from_attention_mask(attention_mask),
+        }
+    )
+    hook.remove()
+
+    suffix = generated.expand(2, -1)
+    with torch.no_grad():
+        full_logits = policy.model(
+            input_ids=torch.cat([prompt, suffix], dim=1),
+            attention_mask=torch.cat([attention_mask, torch.ones_like(suffix)], dim=1),
+            use_cache=False,
+        ).logits
+    assert len(decoded_logits) == len(generated)
+    torch.testing.assert_close(torch.stack(decoded_logits, dim=1), full_logits[:, 5:-1])
 
 
 def test_discrete_predict_action_chunk_uses_graph_backed_ar_decode_when_enabled():
