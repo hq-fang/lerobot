@@ -360,6 +360,7 @@ lerobot-eval \
   --policy.eval_seed=1000 \
   --env.type=libero \
   --env.task=libero_10,libero_goal,libero_object,libero_spatial \
+  --env.num_steps_wait=50 \
   --env.camera_name_mapping='{"agentview_image":"image","robot0_eye_in_hand_image":"wrist_image"}' \
   --eval.batch_size=1 \
   --eval.n_episodes=50 \
@@ -399,6 +400,7 @@ lerobot-eval \
   --policy.eval_seed=1000 \
   --env.type=libero \
   --env.task=libero_goal \
+  --env.num_steps_wait=50 \
   --env.camera_name_mapping='{"agentview_image":"image","robot0_eye_in_hand_image":"wrist_image"}' \
   --eval.batch_size=1 \
   --eval.n_episodes=50 \
