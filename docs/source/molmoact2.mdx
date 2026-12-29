@@ -284,7 +284,10 @@ Scheduler settings can be changed with `policy.scheduler_warmup_steps`,
 `policy.scheduler_decay_steps`, and `policy.scheduler_decay_lr`. By default
 every parameter group decays to 10% of its own learning rate, as in the original
 trainer. An explicit `policy.scheduler_decay_lr` is the final value of
-`policy.optimizer_lr`; the other groups decay by the same ratio. The default
+`policy.optimizer_lr`; the other groups decay by the same ratio. Checkpoints
+saved by an earlier version, which include the released LeRobot checkpoints,
+hold an explicit `1e-6`: when you load one with `policy.path` and change
+`policy.optimizer_lr`, also set `policy.scheduler_decay_lr` to 10% of it. The default
 24,000-step decay horizon matches the official
 [`train_lerobot.py`](https://github.com/allenai/molmoact2/blob/5aac8f8a1180d79757ce500f819a02217079811c/experiments/launch_scripts/train_lerobot.py#L867-L868)
 recipe.
