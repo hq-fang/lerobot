@@ -3137,7 +3137,7 @@ def test_continuous_action_expert_mask_does_not_inherit_both_checkpoint_masking(
     assert policy.model.model.calls == 0
 
 
-def test_saved_continuous_checkpoint_forwards_outer_mask_to_hf_generation():
+def test_saved_continuous_checkpoint_forwards_outer_mask_to_hf_generation(monkeypatch):
     class DummyBackbone(torch.nn.Module):
         def __init__(self):
             super().__init__()
@@ -3185,6 +3185,15 @@ def test_saved_continuous_checkpoint_forwards_outer_mask_to_hf_generation():
     policy._checkpoint_action_mode = None
     policy.predict_action_chunk(batch, generator=torch.Generator().manual_seed(0))
     assert "encoder_attention_mask" not in backbone.calls[1]
+
+    # Computing a validation loss does not change that, training does.
+    monkeypatch.setattr(policy, "_forward_impl", lambda batch, reduction: (torch.zeros(()), {}))
+    for training, expected in ((False, False), (True, True)):
+        policy.training = training
+        policy.forward(batch)
+        policy.training = False
+        policy.predict_action_chunk(batch, generator=torch.Generator().manual_seed(0))
+        assert ("encoder_attention_mask" in backbone.calls[-1]) is expected
 
 
 def test_both_action_expert_mask_retains_checkpoint_span_masking():
