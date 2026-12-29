@@ -1276,8 +1276,14 @@ def _prepare_pretrained_processor_overrides(
             dataset_feature_names=config.dataset_feature_names,
         )
         normalization_masks = _normalization_masks_from_stats(masked_stats)
+        # A saved normalizer may lack the floor of the standard deviation, and its values are not clamped anymore.
+        normalizer_stats = deepcopy(masked_stats) or {}
+        for key, feature_type in ((ACTION, FeatureType.ACTION), (OBS_STATE, FeatureType.STATE)):
+            std = normalizer_stats.get(key, {}).get("std")
+            if std is not None and not _is_bounded(config, feature_type):
+                normalizer_stats[key]["std"] = torch.as_tensor(std).clamp_min(_MIN_NORMALIZATION_RANGE)
         translated_preprocessor_overrides.setdefault("molmoact2_masked_normalizer", {})["stats"] = (
-            masked_stats
+            normalizer_stats
         )
         translated_postprocessor_overrides.setdefault("molmoact2_masked_unnormalizer", {})["stats"] = (
             masked_stats

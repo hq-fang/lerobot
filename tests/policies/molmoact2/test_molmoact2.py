@@ -372,6 +372,41 @@ def test_pretrained_molmoact2_processors_apply_masked_finetuning_stats(tmp_path)
     assert torch.equal(postprocessor(processed[ACTION]), torch.tensor([[5.0, 0.5]]))
 
 
+def test_pretrained_molmoact2_processors_floor_the_std_of_mean_std_finetuning_stats(tmp_path):
+    features, _, _ = _save_masked_processor_checkpoint(tmp_path)
+    norm_map = {
+        "VISUAL": NormalizationMode.IDENTITY,
+        "STATE": NormalizationMode.MEAN_STD,
+        "ACTION": NormalizationMode.MEAN_STD,
+    }
+    config = MolmoAct2Config(
+        device="cpu",
+        pretrained_path=tmp_path,
+        input_features={OBS_STATE: features[OBS_STATE]},
+        output_features={ACTION: features[ACTION]},
+        normalization_mapping=norm_map,
+        normalize_gripper=True,
+    )
+    stats = {"mean": [1.0, 0.0], "std": [0.5, 0.0], "min": [-9.0, 0.0], "max": [9.0, 0.0]}
+    dataset_stats = {ACTION: stats, OBS_STATE: stats}
+
+    preprocessor, postprocessor = make_pre_post_processors(
+        config,
+        pretrained_path=str(tmp_path),
+        preprocessor_overrides={"normalizer_processor": {"norm_map": norm_map, "stats": dataset_stats}},
+        postprocessor_overrides={"unnormalizer_processor": {"norm_map": norm_map, "stats": dataset_stats}},
+    )
+    processed = preprocessor({OBS_STATE: torch.tensor([[3.0, 1e-7]]), ACTION: torch.tensor([[3.0, 1e-7]])})
+
+    # The saved processor has no flag for the original rule, so the shared normalizer still adds its eps to the std.
+    expected = torch.tensor([[2.0 / (0.5 + 1e-8), 1e-7 / (1e-6 + 1e-8)]])
+    torch.testing.assert_close(processed[ACTION], expected, atol=0, rtol=1e-5)
+    torch.testing.assert_close(processed[OBS_STATE], expected, atol=0, rtol=1e-5)
+    torch.testing.assert_close(
+        postprocessor(processed[ACTION]), torch.tensor([[3.0, 0.0]]), atol=1e-6, rtol=0
+    )
+
+
 def test_pretrained_molmoact2_processor_resume_keeps_saved_masks(tmp_path):
     features, norm_map, saved_stats = _save_masked_processor_checkpoint(tmp_path)
     config = MolmoAct2Config(
