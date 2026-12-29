@@ -1511,12 +1511,11 @@ def test_cuda_graph_rope_selection_uses_logical_not_physical_position():
 
 
 def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
-    stream = SimpleNamespace(wait_stream=lambda other: None)
-    monkeypatch.setattr(torch.cuda, "Stream", lambda device=None: stream)
+    stream = SimpleNamespace(device=torch.device("cpu"), wait_stream=lambda other: None)
     monkeypatch.setattr(torch.cuda, "current_stream", lambda device=None: stream)
     monkeypatch.setattr(torch.cuda, "stream", lambda stream: nullcontext())
     monkeypatch.setattr(torch.cuda, "CUDAGraph", lambda: object())
-    monkeypatch.setattr(torch.cuda, "graph", lambda graph: nullcontext())
+    monkeypatch.setattr(torch.cuda, "graph", lambda graph, stream: nullcontext())
     linear = torch.nn.Linear(1, 1, bias=False)
     linear.weight.data.fill_(1)
     inputs = torch.ones(1, 1)
@@ -1525,7 +1524,7 @@ def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
     with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
         _, output = hf_molmoact2_inference._capture_cuda_graph(
             lambda: linear(inputs),
-            torch.device("cpu"),
+            stream,
             after_warmup=lambda: linear.weight.data.fill_(2),
         )
         linear.weight.data.fill_(3)
@@ -1533,6 +1532,69 @@ def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
 
     assert output.item() == 2
     assert outside.item() == 3
+
+
+def test_new_cuda_graph_leaves_live_graphs_their_cublas_workspace(monkeypatch):
+    """Fakes the rule of torch 2.12 to 2.14: destroying a graph frees the workspace of its stream."""
+
+    class FakeStream:
+        def __init__(self, device=None):
+            self.device = device
+            self.workspace = None
+
+        def wait_stream(self, other):
+            pass
+
+    class FakeGraph:
+        def replay(self):
+            assert self.workspace["alive"]
+
+        def __del__(self):
+            if self.stream.workspace is not None:
+                self.stream.workspace["alive"] = False
+                self.stream.workspace = None
+
+    default_stream = FakeStream()
+
+    def fake_graph(graph, stream=default_stream):
+        if stream.workspace is None:
+            stream.workspace = {"alive": True}
+        graph.stream, graph.workspace = stream, stream.workspace
+        return nullcontext()
+
+    monkeypatch.setattr(torch.cuda, "Stream", FakeStream)
+    monkeypatch.setattr(torch.cuda, "current_stream", lambda device=None: default_stream)
+    monkeypatch.setattr(torch.cuda, "stream", lambda stream: nullcontext())
+    monkeypatch.setattr(torch.cuda, "CUDAGraph", FakeGraph)
+    monkeypatch.setattr(torch.cuda, "graph", fake_graph)
+    monkeypatch.setattr(hf_molmoact2_inference, "_cuda_graph_key", lambda inputs, steps: inputs.key)
+    monkeypatch.setattr(hf_molmoact2_inference, "_clone_static_inputs", lambda inputs: inputs)
+    monkeypatch.setattr(hf_molmoact2_inference, "_copy_inputs_", lambda static_inputs, inputs: None)
+
+    def run(manager, key):
+        inputs = SimpleNamespace(key=key, trajectory=torch.zeros(1))
+        manager.run_action_flow(inputs, 1, lambda static_inputs, steps: static_inputs.trajectory + 1)
+
+    first, second = (hf_molmoact2_modeling.ActionCudaGraphManager(None) for _ in range(2))
+    run(first, "a")
+    run(second, "a")
+    run(second, "b")  # captures again and drops the graph of "a"
+    run(second, "b")
+    run(first, "a")
+
+
+def test_new_decode_graphs_are_captured_after_the_old_ones_are_dropped(monkeypatch):
+    manager = hf_molmoact2_modeling.DepthDecodeCudaGraphManager(SimpleNamespace(model=None))
+    manager.graph = SimpleNamespace(cache_key="old")
+    seen = []
+    monkeypatch.setattr(manager, "_depth_decode_key", lambda *args: "new")
+    monkeypatch.setattr(
+        manager, "_build_depth_decode_graph", lambda *args, **kwargs: seen.append(manager.graph)
+    )
+
+    manager._get_depth_decode_graph(None, past_length=0, attention_bias=None, position_ids=None)
+
+    assert seen == [None]
 
 
 def test_molmoact2_scheduler_auto_scales_to_training_steps():

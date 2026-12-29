@@ -188,11 +188,29 @@ class _DepthDecodeStaticCache(Cache):
             layer.reset()
 
 
+class _CaptureStream:
+    """The CUDA stream on which one graph manager captures, created at first use.
+
+    cuBLAS keeps one workspace per stream, and every graph captured on the stream uses it. From
+    torch 2.12 to 2.14, destroying any graph of the stream frees that workspace. Managers that
+    shared a stream, as ``torch.cuda.graph`` does by default, would break each other's live graphs.
+    """
+
+    def __init__(self) -> None:
+        self.stream: torch.cuda.Stream | None = None
+
+    def get(self, device: torch.device) -> torch.cuda.Stream:
+        if self.stream is None or self.stream.device != device:
+            self.stream = torch.cuda.Stream(device=device)
+        return self.stream
+
+
 class ActionCudaGraphManager:
     def __init__(self, model: Any) -> None:
         self.model = model
         self.enabled = True
         self.action_flow_graph: _ActionFlowCudaGraph | None = None
+        self.capture_stream = _CaptureStream()
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -240,10 +258,12 @@ class ActionCudaGraphManager:
         key = _cuda_graph_key(inputs, steps)
         cache = self.action_flow_graph
         if cache is None or cache.key != key:
+            # Drop the old graph before the capture, not after: see _CaptureStream.
+            self.action_flow_graph = cache = None
             static_inputs = _clone_static_inputs(inputs)
             graph, output = _capture_cuda_graph(
                 lambda: run_loop(static_inputs, steps),
-                inputs.trajectory.device,
+                self.capture_stream.get(inputs.trajectory.device),
                 after_warmup=lambda: static_inputs.trajectory.copy_(inputs.trajectory),
             )
             cache = _ActionFlowCudaGraph(
@@ -266,6 +286,7 @@ class DepthDecodeCudaGraphManager:
         self.backbone = model.model
         self.enabled = True
         self.graph: _DepthDecodeCudaGraph | None = None
+        self.capture_stream = _CaptureStream()
         self.graph_spec: _DepthDecodeCudaGraphSpec | None = None
 
     def set_enabled(self, enabled: bool) -> None:
@@ -467,9 +488,10 @@ class DepthDecodeCudaGraphManager:
         token_ids.copy_(next_input_ids)
         self._select_depth_decode_rope(cos, sin, position_ids=position_ids)
 
+        capture_stream = self.capture_stream.get(device)
         pre_graph, pre_output = _capture_cuda_graph(
             lambda: self._depth_decode_pre0(token_ids, cos, sin),
-            device,
+            capture_stream,
         )
         stages = [_DepthDecodeCudaGraphLayerStage(*pre_output)]
         post_graphs = []
@@ -486,7 +508,7 @@ class DepthDecodeCudaGraphManager:
                         sin,
                     )
                 ),
-                device,
+                capture_stream,
             )
             post_graphs.append(_DepthDecodeCudaGraphPostStage(graph=graph, attn_context=attn_context))
             stages.append(_DepthDecodeCudaGraphLayerStage(*output))
@@ -499,7 +521,7 @@ class DepthDecodeCudaGraphManager:
                 last_stage.residual,
                 last_attn_context,
             ),
-            device,
+            capture_stream,
         )
         post_graphs.append(_DepthDecodeCudaGraphPostStage(graph=last_graph, attn_context=last_attn_context))
         return _DepthDecodeCudaGraph(
@@ -525,6 +547,8 @@ class DepthDecodeCudaGraphManager:
         key = self._depth_decode_key(next_input_ids, attention_bias)
         decode_graph = self.graph
         if decode_graph is None or decode_graph.cache_key != key:
+            # Drop the old graphs before the capture, not after: see _CaptureStream.
+            self.graph = decode_graph = None
             decode_graph = self._build_depth_decode_graph(
                 next_input_ids,
                 past_length=past_length,
@@ -760,15 +784,16 @@ def _repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
 
 def _capture_cuda_graph(
     fn,
-    device: torch.device,
+    stream: torch.cuda.Stream,
     *,
     after_warmup=None,
 ) -> tuple[torch.cuda.CUDAGraph, Any]:
-    warmup_stream = torch.cuda.Stream(device=device)
-    warmup_stream.wait_stream(torch.cuda.current_stream(device))
-    with torch.cuda.stream(warmup_stream):
+    """Capture ``fn`` after one warmup run, both on ``stream``, the capture stream of the calling manager."""
+    current_stream = torch.cuda.current_stream(stream.device)
+    stream.wait_stream(current_stream)
+    with torch.cuda.stream(stream):
         fn()
-    torch.cuda.current_stream(device).wait_stream(warmup_stream)
+    current_stream.wait_stream(stream)
     if after_warmup is not None:
         after_warmup()
 
@@ -777,7 +802,7 @@ def _capture_cuda_graph(
     # so the capture has to make its own copies, and nothing outside the graph may reuse those.
     torch.clear_autocast_cache()
     graph = torch.cuda.CUDAGraph()
-    with torch.cuda.graph(graph):
+    with torch.cuda.graph(graph, stream=stream):
         output = fn()
     torch.clear_autocast_cache()
     return graph, output
