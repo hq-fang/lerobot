@@ -86,6 +86,15 @@ def _cache_seq_len_int(past_key_values: Cache | None) -> int:
     return int(seq_len)
 
 
+def _decode_attention_bias(attention_bias: torch.Tensor, start: int, end: int) -> torch.Tensor:
+    """Rows ``start:end`` of the full decode mask, in memory of their own.
+
+    A slice of a bf16 mask can start at any even address, and cuDNN's attention fails with
+    "misaligned address" below 4-byte alignment. ``contiguous`` would return a one-row slice as is.
+    """
+    return attention_bias[:, :, start:end, :end].clone()
+
+
 def _cache_max_len_int(past_key_values: Cache | None) -> int:
     if past_key_values is None:
         return -1
@@ -580,7 +589,7 @@ class DepthDecodeCudaGraphManager:
             position_ids=position_ids,
         )
         cache_position = decode_graph.positions[past_length:end]
-        attention_bias_q = attention_bias[:, :, past_length:end, :end]
+        attention_bias_q = _decode_attention_bias(attention_bias, past_length, end)
 
         decode_graph.pre_graph.replay()
 

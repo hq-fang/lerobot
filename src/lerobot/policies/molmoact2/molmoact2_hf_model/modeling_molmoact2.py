@@ -69,6 +69,7 @@ from .inference import (
     _ActionFlowInputs,
     _cache_max_len_int,
     _cache_seq_len_int,
+    _decode_attention_bias,
     _iter_cache_key_values,
 )
 
@@ -3976,7 +3977,7 @@ class MolmoAct2ForConditionalGeneration(MolmoAct2PreTrainedModel, GenerationMixi
                 position_ids=position_ids,
             )
         cache_position = torch.arange(past_length, end, device=next_input_ids.device, dtype=torch.long)
-        attention_bias = attention_bias[:, :, past_length:end, :end]
+        attention_bias = _decode_attention_bias(attention_bias, past_length, end)
         inputs_embeds = self._embed_base_tokens(next_input_ids)
         outputs = self.model.transformer(
             attention_mask=attention_bias,
