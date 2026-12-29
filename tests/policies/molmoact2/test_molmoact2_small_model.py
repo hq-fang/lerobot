@@ -219,8 +219,12 @@ def test_gradient_checkpointing_does_not_change_the_loss_or_gradients(checkpoint
 def test_knowledge_insulation_keeps_the_flow_loss_out_of_the_vlm(checkpoint_path):
     _, gradients = loss_and_gradients(make_policy(checkpoint_path, enable_knowledge_insulation=True))
 
-    assert gradients
-    assert all("action_expert" in name for name, gradient in gradients.items() if gradient.any())
+    trained = {name for name, gradient in gradients.items() if gradient.any()}
+    assert trained
+    assert all("action_expert" in name for name in trained)
+    # The context projections see the VLM only through the detached keys and values, and still learn.
+    assert any("context_k_proj" in name for name in trained)
+    assert any("context_v_proj" in name for name in trained)
 
 
 def test_action_chunk_does_not_depend_on_left_padding(checkpoint_path):
