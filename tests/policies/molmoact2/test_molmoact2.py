@@ -57,6 +57,7 @@ from lerobot.policies.molmoact2.modeling_molmoact2 import (
 )
 from lerobot.policies.molmoact2.molmoact2_hf_model import (
     configuration_molmoact2 as hf_molmoact2_configuration,
+    inference as hf_molmoact2_inference,
     modeling_molmoact2 as hf_molmoact2_modeling,
 )
 from lerobot.policies.molmoact2.molmoact2_hf_model.modeling_molmoact2 import (
@@ -2614,6 +2615,19 @@ def test_text_rope_cache_disables_autocast_on_its_own_device(monkeypatch, device
         rotary_emb._build_rope_cache(torch.device(device_type), seq_len=8)
 
     assert seen == [(device_type, False)]
+
+
+def test_graph_decode_rope_matches_the_text_model():
+    generator = torch.Generator().manual_seed(0)
+    query, key = torch.randn(2, 1, 2, 3, 8, dtype=torch.bfloat16, generator=generator)
+    cos, sin = torch.randn(2, 1, 3, 8, dtype=torch.bfloat16, generator=generator)
+
+    rotated = hf_molmoact2_inference._apply_rotary_pos_emb(query, key, cos, sin)
+    expected = hf_molmoact2_modeling.apply_rotary_pos_emb(query, key, cos, sin)
+
+    for actual, reference in zip(rotated, expected, strict=True):
+        assert actual.dtype == torch.bfloat16
+        assert torch.equal(actual, reference)
 
 
 def test_text_eager_attention_uses_fp32_qk_scores(monkeypatch):

@@ -731,11 +731,14 @@ def _apply_rotary_pos_emb(
     sin: torch.Tensor,
     unsqueeze_dim: int = 1,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    cos = cos.unsqueeze(unsqueeze_dim)
-    sin = sin.unsqueeze(unsqueeze_dim)
+    # fp32 rotation, as apply_rotary_pos_emb of the text model does outside the graph.
+    q_dtype, k_dtype = q.dtype, k.dtype
+    q, k = q.float(), k.float()
+    cos = cos.float().unsqueeze(unsqueeze_dim)
+    sin = sin.float().unsqueeze(unsqueeze_dim)
     q_embed = (q * cos) + (_rotate_half(q) * sin)
     k_embed = (k * cos) + (_rotate_half(k) * sin)
-    return q_embed, k_embed
+    return q_embed.to(dtype=q_dtype), k_embed.to(dtype=k_dtype)
 
 
 def _repeat_kv(hidden_states: torch.Tensor, n_rep: int) -> torch.Tensor:
