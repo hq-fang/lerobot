@@ -1948,6 +1948,18 @@ def test_molmoact2_unbounded_normalization_is_not_clamped(monkeypatch, mode):
     torch.testing.assert_close(postprocessor(action), torch.tensor([[3.0, 0.0]]), atol=1e-6, rtol=0)
 
 
+@pytest.mark.parametrize("std", [1e-7, 1e-6, 2e-6, 0.5])
+def test_molmoact2_mean_std_uses_the_original_floor(monkeypatch, std):
+    stats = {"min": [-1.0], "max": [1.0], "mean": [0.0], "std": [std], "mask": [True]}
+    normalize, _ = _action_normalization_steps(monkeypatch, stats, NormalizationMode.MEAN_STD)
+
+    action, state = normalize([[std]])
+
+    expected = torch.tensor([[std / max(std, 1e-6)]])
+    torch.testing.assert_close(action, expected)
+    torch.testing.assert_close(state, expected)
+
+
 def test_molmoact2_saved_clamp_steps_without_the_flags_still_clamp():
     transition = {
         TransitionKey.OBSERVATION: {OBS_STATE: torch.tensor([[4.0]])},

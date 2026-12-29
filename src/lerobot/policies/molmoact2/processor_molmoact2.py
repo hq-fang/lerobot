@@ -694,8 +694,9 @@ class MolmoAct2MaskedNormalizerProcessorStep(_MolmoAct2MaskedNormalizationMixin,
 
     The original never divides by a range or a standard deviation below 1e-6, and with a bounded mode it maps a
     normalized dimension with ``min == max`` to 0. The shared normalizer maps such a dimension to -1 and stretches the
-    float noise of a nearly constant dimension to the whole [-1, 1] range. The flag is saved with the processor and is off when a saved processor does not have it, so
-    checkpoints trained before it existed keep the inputs they were trained with.
+    float noise of a nearly constant dimension to the whole [-1, 1] range. The flag is saved with the processor and is
+    off when a saved processor does not have it, so checkpoints trained before it existed keep the inputs they were
+    trained with.
     """
 
     handle_constant_dims: bool = False
@@ -713,8 +714,8 @@ class MolmoAct2MaskedNormalizerProcessorStep(_MolmoAct2MaskedNormalizationMixin,
         mask = stats.get("mask")
         normalized = torch.tensor(True, device=tensor.device) if mask is None else mask.bool()
         if mode not in _NORMALIZATION_BOUNDS:
-            narrow = normalized & (stats["std"] < _MIN_NORMALIZATION_RANGE)
-            return torch.where(narrow, (tensor - stats["mean"]) / _MIN_NORMALIZATION_RANGE, transformed)
+            std = stats["std"].clamp_min(_MIN_NORMALIZATION_RANGE)
+            return torch.where(normalized, (tensor - stats["mean"]) / std, transformed)
         low, high = (stats[name] for name in _NORMALIZATION_BOUNDS[mode])
         narrow = normalized & (high - low < _MIN_NORMALIZATION_RANGE)
         transformed = torch.where(narrow, 2.0 * (tensor - low) / _MIN_NORMALIZATION_RANGE - 1.0, transformed)
