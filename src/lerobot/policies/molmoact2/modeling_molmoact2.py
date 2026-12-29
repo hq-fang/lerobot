@@ -811,10 +811,9 @@ class MolmoAct2Policy(PreTrainedPolicy):
             raise RuntimeError("train_mode_vlm='lora', but no action_expert parameters were found.")
 
     def train(self, mode: bool = True):
+        # A frozen VLM stays in train mode too: the original action-expert-only recipe keeps the residual dropout of
+        # the frozen LLM, so the action expert sees the same perturbed states as in the other modes.
         super().train(mode)
-        if getattr(self.config, "train_mode_vlm", "fft") == "freeze" and hasattr(self, "model"):
-            self._hf_model().eval()
-            self._action_expert().train(mode)
         self._set_inference_cuda_graph_enabled(not mode)
         return self
 
