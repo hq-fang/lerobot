@@ -459,7 +459,7 @@ def test_molmoact2_additional_vocabulary_uses_official_connector_optimizer_group
     assert groups[2]["lr"] == pytest.approx(policy.config.optimizer_connector_lr)
 
 
-def test_molmoact2_lora_uses_published_uniform_adapter_learning_rate():
+def test_molmoact2_lora_uses_published_uniform_adapter_learning_rate(caplog):
     policy = object.__new__(MolmoAct2Policy)
     torch.nn.Module.__init__(policy)
     policy.config = SimpleNamespace(
@@ -477,6 +477,14 @@ def test_molmoact2_lora_uses_published_uniform_adapter_learning_rate():
     groups = policy.get_optim_params()
 
     assert [group["lr"] for group in groups] == [5e-5, 5e-5, 5e-5, 5e-5]
+    assert not caplog.records
+
+    policy.config.optimizer_lr = 2e-4
+    policy.config.optimizer_vit_lr = 1e-4
+    groups = policy.get_optim_params()
+
+    assert [group["lr"] for group in groups] == [5e-5, 5e-5, 5e-5, 5e-5]
+    assert "ignores optimizer_lr, optimizer_vit_lr." in caplog.text
 
 
 def test_molmoact2_optimizer_clips_each_component_independently():

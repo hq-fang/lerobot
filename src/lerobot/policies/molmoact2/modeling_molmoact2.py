@@ -34,7 +34,7 @@ import types
 from collections import deque
 from collections.abc import Iterator
 from contextlib import nullcontext, suppress
-from dataclasses import replace
+from dataclasses import fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -949,6 +949,19 @@ class MolmoAct2Policy(PreTrainedPolicy):
                 vlm_params.append(param)
 
         vlm_lora = self.config.train_mode_vlm == "lora"
+        if vlm_lora:
+            defaults = {field.name: field.default for field in fields(MolmoAct2Config)}
+            ignored = [
+                name
+                for name in ("optimizer_lr", "optimizer_vit_lr", "optimizer_connector_lr")
+                if getattr(self.config, name) != defaults[name]
+            ]
+            if ignored:
+                logger.warning(
+                    "MolmoAct2 train_mode_vlm='lora' trains every VLM adapter at a learning rate of 5e-5 and "
+                    "ignores %s.",
+                    ", ".join(ignored),
+                )
         vlm_lr = 5e-5 if vlm_lora else self.config.optimizer_lr
         vit_lr = 5e-5 if vlm_lora else self.config.optimizer_vit_lr
         connector_lr = 5e-5 if vlm_lora else self.config.optimizer_connector_lr
