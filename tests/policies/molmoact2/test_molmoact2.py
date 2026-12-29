@@ -398,6 +398,37 @@ def test_pretrained_molmoact2_processor_resume_keeps_saved_masks(tmp_path):
     assert torch.equal(postprocessor(processed[ACTION]), torch.tensor([[-5.0, 0.25]]))
 
 
+@pytest.mark.parametrize("saved_mode", ["continuous", "both"])
+@pytest.mark.parametrize("mode", ["continuous", "both"])
+def test_pretrained_molmoact2_processor_follows_the_action_mode_of_the_config(monkeypatch, saved_mode, mode):
+    tokenizer = SimpleNamespace(eos_token="<eos>", eos_token_id=9)
+    monkeypatch.setattr(molmoact2_processor, "_resolve_checkpoint_location", lambda path, **kwargs: path)
+    monkeypatch.setattr(
+        molmoact2_processor,
+        "_load_local_molmoact2_processor",
+        lambda location: SimpleNamespace(tokenizer=tokenizer),
+    )
+    monkeypatch.setattr(molmoact2_processor, "_single_token_id", lambda tokenizer, token: 1)
+    monkeypatch.setattr(
+        molmoact2_processor.UniversalActionProcessor, "from_pretrained_local", lambda path: "action tokenizer"
+    )
+    saved_step = MolmoAct2PackInputsProcessorStep(checkpoint_path="hf", action_mode=saved_mode, chunk_size=7)
+    monkeypatch.setattr(
+        molmoact2_processor,
+        "load_pretrained_policy_processors",
+        lambda *args, **kwargs: (PolicyProcessorPipeline(steps=[saved_step]), PolicyProcessorPipeline()),
+    )
+    config = MolmoAct2Config(device="cpu", action_mode=mode)
+
+    preprocessor, _ = molmoact2_processor.make_molmoact2_pre_post_processors_from_pretrained(config, "saved")
+
+    (step,) = preprocessor.steps
+    assert step.action_mode == mode
+    assert step.action_processor == ("action tokenizer" if mode == "both" else None)
+    assert step.chunk_size == 7
+    assert (step is saved_step) == (saved_mode == mode)
+
+
 def test_molmoact2_optimizer_preset_uses_component_clipping():
     cfg = MolmoAct2Config(optimizer_grad_clip_norm=1.25)
 
