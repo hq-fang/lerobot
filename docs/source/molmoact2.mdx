@@ -522,9 +522,12 @@ differences from the original training repository are:
   been tested for multi-node training.
 - The original repository can constrain discrete action generation to token
   sequences that decode to a full action chunk. The LeRobot port decodes
-  greedily: if the generated tokens do not decode to `chunk_size` steps, it
-  logs a warning and returns a chunk of zeros in normalized action space, which
-  is the middle of the action range under quantile normalization.
+  greedily. If the model generates no action token, inference raises an error.
+  If it generates action tokens that do not decode to `chunk_size` steps, the
+  policy logs a warning and returns a chunk of zeros in normalized action
+  space. Under quantile normalization that is the middle of the range for a
+  normalized dimension, and 0 for a dimension that is not normalized, such as
+  the gripper by default.
 - The original repository supports sequence packing. The LeRobot port trains on
   one LeRobot sample per item and uses batch-local padding with an inferred
   maximum sequence-length guard.
