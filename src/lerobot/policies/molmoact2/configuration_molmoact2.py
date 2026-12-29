@@ -288,9 +288,9 @@ class MolmoAct2Config(PreTrainedConfig):
     chunk_size: int = 30
     n_action_steps: int = 30
 
-    # Official MolmoAct2 robot fine-tuning optimizes only the continuous
-    # flow-matching objective. Released checkpoints retain discrete-action
-    # weights and ``both`` remains available as an explicit ablation.
+    # The released checkpoints were trained with ``both`` (flow matching plus
+    # discrete action tokens). The default optimizes only the flow-matching
+    # objective.
     action_mode: str = "continuous"
     inference_action_mode: str | None = "continuous"
     discrete_action_tokenizer: str = "allenai/MolmoAct2-FAST-Tokenizer"
