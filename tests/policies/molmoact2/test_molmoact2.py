@@ -484,7 +484,19 @@ def test_molmoact2_lora_uses_published_uniform_adapter_learning_rate(caplog):
     groups = policy.get_optim_params()
 
     assert [group["lr"] for group in groups] == [5e-5, 5e-5, 5e-5, 5e-5]
-    assert "ignores optimizer_lr, optimizer_vit_lr." in caplog.text
+    assert "which optimizer_lr, optimizer_vit_lr cannot change." in caplog.text
+
+
+def test_molmoact2_lora_optimizer_lr_still_scales_an_explicit_decay_lr():
+    ratios = []
+    for optimizer_lr in (1e-5, 2e-5):
+        cfg = MolmoAct2Config(
+            device="cpu", train_mode_vlm="lora", optimizer_lr=optimizer_lr, scheduler_decay_lr=1e-6
+        )
+        preset = cfg.get_scheduler_preset()
+        ratios.append(preset.decay_lr / preset.peak_lr)
+
+    assert ratios == pytest.approx([0.1, 0.05])
 
 
 def test_molmoact2_optimizer_clips_each_component_independently():

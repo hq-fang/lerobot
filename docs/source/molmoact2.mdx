@@ -267,7 +267,10 @@ fine-tuning experiments.
   groups to `5e-5` when `policy.train_mode_vlm=lora`; the action expert is still
   fully fine-tuned with `policy.optimizer_action_expert_lr`. In this mode
   `policy.optimizer_lr`, `policy.optimizer_vit_lr`, and
-  `policy.optimizer_connector_lr` are ignored, with a warning when they are set.
+  `policy.optimizer_connector_lr` do not change the adapters' peak learning rate,
+  and the policy warns when they are set. `policy.optimizer_lr` still has one
+  effect: the final learning rate of every group is its peak times
+  `policy.scheduler_decay_lr / policy.optimizer_lr`.
 - Frozen-VLM fine-tuning uses `policy.train_mode_vlm=freeze`, trains only the
   action expert, and uses `policy.optimizer_action_expert_lr=5e-5`.
 - `policy.optimizer_grad_clip_norm` is applied independently to the LLM, vision
