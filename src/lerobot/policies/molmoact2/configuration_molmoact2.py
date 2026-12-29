@@ -382,7 +382,9 @@ class MolmoAct2Config(PreTrainedConfig):
 
     scheduler_warmup_steps: int = 200
     scheduler_decay_steps: int = 24_000
-    scheduler_decay_lr: float = 1e-6
+    # Final value of ``optimizer_lr``; every parameter group decays by the same ratio. ``None`` keeps the original
+    # MolmoAct2 floor, 10% of each group's peak, for any ``optimizer_lr``.
+    scheduler_decay_lr: float | None = None
 
     normalization_mapping: dict[str, NormalizationMode] = field(
         default_factory=lambda: {
@@ -529,9 +531,10 @@ class MolmoAct2Config(PreTrainedConfig):
         )
 
     def get_scheduler_preset(self) -> LRSchedulerConfig | None:
+        decay_lr = self.scheduler_decay_lr
         return MolmoAct2CosineWithWarmupSchedulerConfig(
             peak_lr=self.optimizer_lr,
-            decay_lr=self.scheduler_decay_lr,
+            decay_lr=0.1 * self.optimizer_lr if decay_lr is None else decay_lr,
             num_warmup_steps=self.scheduler_warmup_steps,
             num_decay_steps=self.scheduler_decay_steps,
         )
