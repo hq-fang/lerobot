@@ -1941,6 +1941,13 @@ class MolmoAct2Policy(PreTrainedPolicy):
         """Compute training loss (flow-matching and/or discrete token loss)."""
         if reduction not in {"mean", "none"}:
             raise ValueError(f"Unsupported reduction={reduction!r}. Expected 'mean' or 'none'.")
+        action = batch.get(ACTION)
+        if action is not None and action.shape[1] != self.config.chunk_size:
+            raise ValueError(
+                f"MolmoAct2 got action chunks of {action.shape[1]} steps, but policy.chunk_size is "
+                f"{self.config.chunk_size}. policy.norm_tag replaces policy.chunk_size with the tag's action horizon "
+                "after the dataset is built, so set policy.chunk_size to the same value."
+            )
         model_inputs = self._model_inputs(batch)
         losses: list[Tensor] = []
         metrics: dict[str, Any] = {}

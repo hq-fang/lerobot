@@ -3522,6 +3522,17 @@ def test_discrete_reduction_none_preserves_mean_loss():
     assert torch.allclose(z_none.mean(), z_mean)
 
 
+@pytest.mark.parametrize("horizon", [3, 30])
+def test_forward_rejects_action_chunks_of_another_length(horizon):
+    policy = object.__new__(MolmoAct2Policy)
+    torch.nn.Module.__init__(policy)
+    policy.config = SimpleNamespace(action_mode="continuous", chunk_size=10, dtype=torch.float32)
+    policy.model = torch.nn.Linear(1, 1)
+
+    with pytest.raises(ValueError, match=f"chunks of {horizon} steps, but policy.chunk_size is 10"):
+        policy.forward({ACTION: torch.zeros(2, horizon, 32)})
+
+
 def test_forward_reduction_none_returns_per_sample_discrete_loss():
     class DummyBackbone(torch.nn.Module):
         def __init__(self, hidden_states):
