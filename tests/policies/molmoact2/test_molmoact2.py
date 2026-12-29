@@ -70,6 +70,7 @@ from lerobot.policies.molmoact2.molmoact2_hf_model.modeling_molmoact2 import (
 )
 from lerobot.policies.molmoact2.processor_molmoact2 import (
     MolmoAct2ActionFrameTransformStep,
+    MolmoAct2ClampActionProcessorStep,
     MolmoAct2ClampNormalizedProcessorStep,
     MolmoAct2MaskedNormalizerProcessorStep,
     MolmoAct2MaskedUnnormalizerProcessorStep,
@@ -284,6 +285,7 @@ def _save_masked_processor_checkpoint(checkpoint_path):
     )
     postprocessor = PolicyProcessorPipeline(
         steps=[
+            MolmoAct2ClampActionProcessorStep(),
             MolmoAct2MaskedUnnormalizerProcessorStep(
                 features={ACTION: features[ACTION]},
                 norm_map=norm_map,
@@ -1895,7 +1897,9 @@ def _action_normalization_steps(monkeypatch, stats, mode):
             TransitionKey.ACTION: torch.tensor(values),
         }
         for step in preprocessor.steps:
-            if isinstance(step, (MolmoAct2MaskedNormalizerProcessorStep, MolmoAct2ClampNormalizedProcessorStep)):
+            if isinstance(
+                step, (MolmoAct2MaskedNormalizerProcessorStep, MolmoAct2ClampNormalizedProcessorStep)
+            ):
                 transition = step(transition)
         return transition[TransitionKey.ACTION], transition[TransitionKey.OBSERVATION][OBS_STATE]
 
@@ -1919,7 +1923,42 @@ def test_molmoact2_degenerate_dims_match_original_trainer(monkeypatch, mode):
     expected = torch.tensor([[0.5, 0.0, -0.8, 1.0]])
     torch.testing.assert_close(action, expected)
     torch.testing.assert_close(state, expected)
-    torch.testing.assert_close(postprocessor(action), torch.tensor([[0.5, 0.25, 0.0, 1.0]]), atol=1e-6, rtol=0)
+    torch.testing.assert_close(
+        postprocessor(action), torch.tensor([[0.5, 0.25, 0.0, 1.0]]), atol=1e-6, rtol=0
+    )
+
+
+@pytest.mark.parametrize("mode", [NormalizationMode.MEAN_STD, NormalizationMode.IDENTITY])
+def test_molmoact2_unbounded_normalization_is_not_clamped(monkeypatch, mode):
+    # regular, constant up to float noise
+    stats = {
+        "min": [-9.0, 0.0],
+        "max": [9.0, 1e-7],
+        "mean": [1.0, 0.0],
+        "std": [0.5, 0.0],
+        "mask": [True, True],
+    }
+    normalize, postprocessor = _action_normalization_steps(monkeypatch, stats, mode)
+
+    action, state = normalize([[3.0, 1e-7]])
+
+    expected = torch.tensor([[4.0, 0.1] if mode == NormalizationMode.MEAN_STD else [3.0, 1e-7]])
+    torch.testing.assert_close(action, expected)
+    torch.testing.assert_close(state, expected)
+    torch.testing.assert_close(postprocessor(action), torch.tensor([[3.0, 0.0]]), atol=1e-6, rtol=0)
+
+
+def test_molmoact2_saved_clamp_steps_without_the_flags_still_clamp():
+    transition = {
+        TransitionKey.OBSERVATION: {OBS_STATE: torch.tensor([[4.0]])},
+        TransitionKey.ACTION: torch.tensor([[-4.0]]),
+    }
+
+    clamped = MolmoAct2ClampNormalizedProcessorStep(normalization_masks=None)(transition)
+
+    assert clamped[TransitionKey.OBSERVATION][OBS_STATE].item() == 1.0
+    assert clamped[TransitionKey.ACTION].item() == -1.0
+    assert MolmoAct2ClampActionProcessorStep().action(torch.tensor([[4.0]])).item() == 1.0
 
 
 def test_molmoact2_saved_normalizer_without_the_flag_keeps_constant_dims_at_minus_one():
