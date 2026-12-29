@@ -3179,9 +3179,10 @@ def test_rtc_generation_uses_previous_chunk_prefix():
         def __init__(self):
             super().__init__()
             self.weight = torch.nn.Parameter(torch.tensor(1.0))
+            self.encoder_masks = []
 
         def prepare_context(self, **kwargs):
-            del kwargs
+            self.encoder_masks.append(kwargs["encoder_attention_mask"])
             return SimpleNamespace()
 
         def get_or_prepare_modulation_cache(self, timesteps, *, cache_key=None):
@@ -3216,8 +3217,7 @@ def test_rtc_generation_uses_previous_chunk_prefix():
             return [(kv, kv)]
 
         def _get_encoder_attention_mask(self, input_ids, attention_mask):
-            del input_ids
-            return attention_mask
+            return attention_mask.bool() & (input_ids != 9)
 
         def _depth_gate_from_condition(self, **kwargs):
             del kwargs
@@ -3233,12 +3233,13 @@ def test_rtc_generation_uses_previous_chunk_prefix():
         mask_action_dim_padding=True,
         rtc_config=RTCConfig(enabled=True, execution_horizon=2, max_guidance_weight=1.0),
     )
+    policy._checkpoint_action_mode = None
     policy.rtc_processor = None
     policy.model = torch.nn.Module()
     policy.model.model = DummyBackbone()
     policy.init_rtc_processor()
     model_inputs = {
-        "input_ids": torch.ones(1, 2, dtype=torch.long),
+        "input_ids": torch.tensor([[1, 9]]),
         "attention_mask": torch.ones(1, 2, dtype=torch.long),
     }
     action_dim_is_pad = torch.tensor([[False, False, False]])
@@ -3264,6 +3265,21 @@ def test_rtc_generation_uses_previous_chunk_prefix():
 
     assert without_prefix.shape == (1, 4, 3)
     assert not torch.allclose(without_prefix, with_prefix)
+
+    # Same mask rule as the plain path: an original HF checkpoint (no saved outer action mode)
+    # keeps its own mask, a saved continuous checkpoint uses the ordinary prompt mask.
+    policy._checkpoint_action_mode = "continuous"
+    policy._generate_actions_from_inputs_with_rtc(
+        model_inputs=model_inputs,
+        action_dim_is_pad=action_dim_is_pad,
+        num_steps=2,
+        generator=torch.Generator().manual_seed(0),
+        inference_delay=0,
+        prev_chunk_left_over=None,
+        execution_horizon=None,
+    )
+    masks = [mask.tolist() for mask in policy.model.model.action_expert.encoder_masks]
+    assert masks == [[[True, False]], [[True, False]], [[True, True]]]
 
 
 def test_discrete_state_string_matches_molmoact2_bins():
