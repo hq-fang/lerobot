@@ -197,7 +197,8 @@ fine-tuning datasets, larger global batch sizes and full VLM fine-tuning
   `lora`, or `freeze`. `fft` fully fine-tunes the VLM, `lora` trains LoRA
   adapters on VLM linear layers, and `freeze` freezes the VLM. The action expert
   is fully fine-tuned in all three modes. The default is `lora`. `freeze`
-  requires `policy.action_mode=continuous`.
+  requires `policy.action_mode=continuous`; the frozen LLM keeps its residual
+  dropout during training, as in the original action-expert-only recipe.
 - `policy.enable_knowledge_insulation`: when `true`, detaches action-expert
   context K/V states before the action loss. The default is `false`.
 - `policy.chunk_size`: action horizon used by the policy. For LIBERO we use

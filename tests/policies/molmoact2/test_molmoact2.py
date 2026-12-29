@@ -3025,9 +3025,10 @@ def test_train_mode_vlm_freeze_freezes_non_action_expert_params():
     policy._freeze_vlm_parameters()
     policy.train()
 
+    # The frozen VLM keeps its residual dropout during training, as in the original action-expert-only recipe.
     assert policy.model.model.action_expert.training
-    assert not policy.model.training
-    assert not policy.model.model.transformer.training
+    assert policy.model.training
+    assert policy.model.model.transformer.training
     assert all(param.requires_grad for param in policy.model.model.action_expert.parameters())
     assert not any(param.requires_grad for param in policy.model.model.transformer.parameters())
     assert not any(param.requires_grad for param in policy.model.model.vision_backbone.parameters())
