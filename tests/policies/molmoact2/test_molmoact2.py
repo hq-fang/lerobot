@@ -3625,6 +3625,28 @@ def test_selected_discrete_loss_matches_full_causal_lm_loss():
     assert z_loss is None
 
 
+def test_discrete_loss_trains_the_lm_head_adapter():
+    peft = pytest.importorskip("peft")
+    policy = object.__new__(MolmoAct2Policy)
+    torch.nn.Module.__init__(policy)
+    policy.config = SimpleNamespace(softmax_auxiliary_loss=True, softmax_auxiliary_loss_scale=1e-4)
+    policy.config.discrete_loss_token_weighting = "root_subsegments_root_tokens"
+    policy.model = torch.nn.Module()
+    policy.model.lm_head = torch.nn.Linear(3, 5, bias=False)
+    lora_config = peft.LoraConfig(r=2, target_modules=["lm_head"])
+    policy.model = peft.inject_adapter_in_model(lora_config, policy.model)
+    outputs = SimpleNamespace(last_hidden_state=torch.randn(1, 3, 3))
+    batch = {"labels": torch.tensor([[-100, 1, 2]])}
+
+    ce_loss, z_loss = policy._discrete_loss_from_backbone_outputs(batch, outputs)
+    (ce_loss + z_loss).backward()
+
+    adapter = policy.model.lm_head.lora_B["default"].weight
+    assert adapter.grad is not None and adapter.grad.abs().sum() > 0
+    torch.nn.init.ones_(adapter[1])  # one class only: a shift of all logits would not change the loss
+    assert policy._discrete_loss_from_backbone_outputs(batch, outputs)[0] != ce_loss
+
+
 def test_discrete_z_loss_matches_old_trainer_formula():
     policy = object.__new__(MolmoAct2Policy)
     torch.nn.Module.__init__(policy)

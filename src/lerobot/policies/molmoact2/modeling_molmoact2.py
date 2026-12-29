@@ -1583,7 +1583,8 @@ class MolmoAct2Policy(PreTrainedPolicy):
         selected_labels = shift_labels.reshape(-1)[valid_positions.reshape(-1)].to(
             device=hidden_states.device
         )
-        logits = F.linear(selected_hidden, self.model.lm_head.weight).float()
+        # Call the module: its LoRA adapter is not part of ``lm_head.weight``.
+        logits = self.model.lm_head(selected_hidden).float()
         log_z = logits.logsumexp(dim=-1)
         target_logits = logits.gather(dim=-1, index=selected_labels[:, None]).squeeze(-1)
         token_ce_loss = log_z - target_logits
