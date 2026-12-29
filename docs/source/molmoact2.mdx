@@ -185,9 +185,11 @@ fine-tuning datasets, larger global batch sizes and full VLM fine-tuning
 - `policy.path`: LeRobot checkpoint to initialize from. Use this for checkpoints
   created by LeRobot training.
 - `policy.action_mode`: training target, one of `continuous`, `discrete`, or
-  `both`. Official MolmoAct2 robot fine-tuning uses `continuous`. Released
-  checkpoints retain discrete-action weights; `both` is available as an
-  explicit joint flow-matching plus action-token ablation.
+  `both`. The released MolmoAct2 checkpoints were trained with `both`: flow
+  matching plus the cross-entropy on discrete action tokens. The default here is
+  `continuous`, which trains only the flow-matching objective; set
+  `policy.action_mode=both` to fine-tune with the objective of the released
+  checkpoints.
 - `policy.train_mode_vlm`: controls the VLM fine-tuning mode, one of `fft`,
   `lora`, or `freeze`. `fft` fully fine-tunes the VLM, `lora` trains LoRA
   adapters on VLM linear layers, and `freeze` freezes the VLM. The action expert
