@@ -13,9 +13,10 @@ the paper, see [allenai/molmoact2](https://github.com/allenai/molmoact2).
 
 ## LIBERO Evaluation
 
-Important: we found that `num_steps_wait=10` does not reliably let the LIBERO
-scene stabilize and can degrade measured success. All LIBERO evaluation results
-reported for this LeRobot implementation use `num_steps_wait=50`.
+LIBERO evaluation waits 10 no-op steps after each reset by default. All LIBERO
+evaluation results reported for this LeRobot implementation were measured with
+`--env.num_steps_wait=50`, because we found that 10 steps do not reliably let the
+scene stabilize and can degrade measured success.
 
 ## Citation
 

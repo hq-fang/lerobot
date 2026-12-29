@@ -320,9 +320,11 @@ Evaluation also supports both LeRobot-saved checkpoints and original MolmoAct2
 HF checkpoints. For LIBERO replication, keep the EGL rendering environment
 fixed and use `policy.per_episode_seed=true`.
 
-**Important:** We found that `num_steps_wait=10` does not reliably let the
-LIBERO scene stabilize and can degrade measured success. All LIBERO evaluation
-results reported here use `num_steps_wait=50`.
+LIBERO evaluation waits 10 no-op steps after each reset before the policy acts,
+the default of the original repository too. Set `--env.num_steps_wait` to change
+it. All LIBERO evaluation results reported here were measured with
+`--env.num_steps_wait=50`, because we found that 10 steps do not reliably let the
+scene stabilize and can degrade measured success.
 
 ### Evaluation With LeRobot MolmoAct2 Weight
 

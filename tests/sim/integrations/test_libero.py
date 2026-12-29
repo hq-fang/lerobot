@@ -14,7 +14,10 @@
 
 """LIBERO integration observations."""
 
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 
 from lerobot.envs.configs import LiberoEnvConfig
 from lerobot.envs.utils import preprocess_observation
@@ -62,3 +65,39 @@ def test_libero_declares_the_control_mode_it_runs(monkeypatch):
     )
     assert (absolute.control_mode, absolute.semantics) == ("eef_pose", "libero-eef-pose-v1")
     assert absolute.action_names[0] == "eef.x"
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"), [({}, 10), ({"num_steps_wait": 50}, 50), ({"num_steps_wait": 0}, 0)]
+)
+def test_libero_reset_waits_the_configured_number_of_steps(monkeypatch, config, expected):
+    libero = import_without_simulator("libero", monkeypatch)
+    monkeypatch.setattr(libero, "get_libero_path", lambda name: name)
+    monkeypatch.setattr(libero.LiberoEnv, "_format_raw_obs", lambda self, raw_obs: raw_obs)
+    settings = LiberoEnvConfig(init_states=False, **config).sim_settings()["kwargs"]
+    task = SimpleNamespace(name="task", language="do it", problem_folder="folder", bddl_file="task.bddl")
+    (make_env,) = libero._make_env_fns(
+        suite=SimpleNamespace(get_task=lambda task_id: task),
+        suite_name="libero_10",
+        task_id=0,
+        n_envs=1,
+        camera_names=["agentview_image"],
+        episode_length=None,
+        init_states=settings["init_states"],
+        gym_kwargs=settings["gym_kwargs"],
+        control_mode=settings["control_mode"],
+    )
+    actions = []
+
+    def step(action):
+        actions.append(action)
+        return {"steps": len(actions)}, 0.0, False, {}
+
+    env = make_env()
+    env._env = SimpleNamespace(
+        seed=lambda seed: None, reset=lambda: {"steps": 0}, step=step, robots=[], close=lambda: None
+    )
+    observation, _ = env.reset(seed=0)
+
+    assert observation == {"steps": expected}
+    assert actions == [libero.get_libero_dummy_action()] * expected
