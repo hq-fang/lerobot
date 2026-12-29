@@ -2435,7 +2435,14 @@ class MolmoAct2Embedding(nn.Module):
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return F.embedding(x, torch.cat([self.embedding, self.new_embedding], dim=0))
+        if self.new_embedding.shape[0] == 0:
+            return F.embedding(x, self.embedding)
+        # Two lookups instead of one in the concatenated tables: the tables may have different dtypes, and a frozen
+        # base table then needs no gradient of its full size.
+        is_new = x >= self.embedding.shape[0]
+        base = F.embedding(x.masked_fill(is_new, 0), self.embedding)
+        new = F.embedding((x - self.embedding.shape[0]).clamp_min(0), self.new_embedding)
+        return torch.where(is_new.unsqueeze(-1), new.to(dtype=base.dtype), base)
 
 
 class MolmoAct2PreTrainedModel(PreTrainedModel):

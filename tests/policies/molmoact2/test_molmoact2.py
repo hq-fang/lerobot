@@ -63,6 +63,7 @@ from lerobot.policies.molmoact2.molmoact2_hf_model.modeling_molmoact2 import (
     ActionExpert,
     ActionExpertModulation,
     ActionExpertRMSNorm,
+    MolmoAct2Embedding,
     MolmoAct2RMSNorm,
     MolmoAct2RotaryEmbedding,
 )
@@ -2409,6 +2410,48 @@ def test_cross_attention_shares_context_between_flow_samples():
 
     with pytest.raises(ValueError, match="not a multiple"):
         attention(x[:3], kv_k=context, kv_v=context)
+
+
+def test_added_vocabulary_lookup_matches_the_concatenated_tables():
+    embedding = MolmoAct2Embedding(10, 4, 8)
+    torch.nn.init.normal_(embedding.embedding)
+    torch.nn.init.normal_(embedding.new_embedding)
+    ids = torch.tensor([[0, 9, 10, 13], [13, 3, 3, 11]])
+
+    output = embedding(ids)
+    output.square().sum().backward()
+
+    table = torch.cat([embedding.embedding, embedding.new_embedding]).detach().requires_grad_()
+    expected = F.embedding(ids, table)
+    expected.square().sum().backward()
+    assert torch.equal(output, expected)
+    assert torch.equal(torch.cat([embedding.embedding.grad, embedding.new_embedding.grad]), table.grad)
+
+
+def test_added_vocabulary_may_be_empty():
+    embedding = MolmoAct2Embedding(8, 0, 4)
+    torch.nn.init.normal_(embedding.embedding)
+
+    assert torch.equal(embedding(torch.tensor([[2, 5]])), embedding.embedding[[2, 5]][None])
+
+
+def test_bfloat16_policy_accumulates_added_vocabulary_gradients_in_float32():
+    policy = object.__new__(MolmoAct2Policy)
+    torch.nn.Module.__init__(policy)
+    policy.config = SimpleNamespace(dtype=torch.bfloat16)
+    policy.model = torch.nn.Module()
+    policy.model.model = torch.nn.Module()
+    policy.model.model.wte = MolmoAct2Embedding(10, 4, 2)
+
+    policy._apply_bfloat16_parameter_policy()
+
+    # One batch holds thousands of image tokens with the same id. A bf16 sum of ones stops at 256.
+    wte = policy.model.model.wte
+    output = wte(torch.full((1, 5000), 12))
+    output.sum().backward()
+    assert output.dtype == wte.embedding.dtype == torch.bfloat16
+    assert wte.new_embedding.grad.dtype == torch.float32
+    assert wte.new_embedding.grad[2].tolist() == [5000.0, 5000.0]
 
 
 def test_bfloat16_parameter_policy_keeps_action_expert_float32():
