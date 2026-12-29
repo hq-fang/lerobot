@@ -520,6 +520,11 @@ differences from the original training repository are:
 - The original repository uses its own FSDP/model-parallel training path. The
   LeRobot port uses the standard LeRobot/Accelerate training path and has not
   been tested for multi-node training.
+- The original repository can constrain discrete action generation to token
+  sequences that decode to a full action chunk. The LeRobot port decodes
+  greedily: if the generated tokens do not decode to `chunk_size` steps, it
+  logs a warning and returns a chunk of zeros in normalized action space, which
+  is the middle of the action range under quantile normalization.
 - The original repository supports sequence packing. The LeRobot port trains on
   one LeRobot sample per item and uses batch-local padding with an inferred
   maximum sequence-length guard.
