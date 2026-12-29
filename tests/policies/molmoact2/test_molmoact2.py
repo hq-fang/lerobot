@@ -2970,53 +2970,29 @@ def test_load_hf_model_chunk_size_overrides_larger_than_checkpoint_horizon(monke
     assert policy._generation_action_horizon() == 30
 
 
-def test_load_hf_model_rejects_legacy_action_horizon_schema(monkeypatch):
-    class DummyLoadedModel(torch.nn.Module):
-        def __init__(self):
-            super().__init__()
-            self.config = SimpleNamespace(
-                max_action_dim=32,
-                action_horizon=30,
-                action_mode="both",
-                add_action_expert=True,
-            )
-            self.model = torch.nn.Module()
+@pytest.mark.parametrize(
+    ("legacy_fields", "missing"),
+    [
+        ({"action_horizon": 30, "action_format": "continuous"}, "max_action_horizon.*action_mode"),
+        ({"max_action_horizon": 30, "action_format": "continuous"}, "action_mode"),
+        ({"action_horizon": 30, "action_mode": "continuous"}, "max_action_horizon"),
+    ],
+)
+def test_load_hf_model_rejects_legacy_config_schema(monkeypatch, tmp_path, legacy_fields, missing):
+    # The real config class: it has a default for both fields, so the parsed config hides that they are missing.
+    (tmp_path / "config.json").write_text(json.dumps({"model_type": "molmoact2", **legacy_fields}))
 
-    monkeypatch.setattr(
-        molmoact2_modeling,
-        "_resolve_checkpoint_location",
-        lambda checkpoint_path, **kwargs: checkpoint_path,
-    )
-
-    class DummyHFConfig:
+    class UnreachableModel:
         @classmethod
         def from_pretrained(cls, *args, **kwargs):
-            del args, kwargs
-            return SimpleNamespace()
+            raise AssertionError("weights must not be read for a legacy config")
 
-    class DummyMolmoAct2ForConditionalGeneration:
-        @classmethod
-        def from_pretrained(cls, *args, **kwargs):
-            del args, kwargs
-            return DummyLoadedModel()
-
-    monkeypatch.setattr(molmoact2_modeling, "HFMolmoAct2Config", DummyHFConfig)
-    monkeypatch.setattr(
-        molmoact2_modeling,
-        "MolmoAct2ForConditionalGeneration",
-        DummyMolmoAct2ForConditionalGeneration,
-    )
-    monkeypatch.setattr(molmoact2_modeling, "_strict_load_safetensors_weights", lambda *args: None)
+    monkeypatch.setattr(molmoact2_modeling, "MolmoAct2ForConditionalGeneration", UnreachableModel)
     policy = object.__new__(MolmoAct2Policy)
     torch.nn.Module.__init__(policy)
-    policy.config = MolmoAct2Config(
-        checkpoint_path="/tmp/legacy-schema-checkpoint",
-        chunk_size=10,
-        n_action_steps=10,
-        action_mode="both",
-    )
+    policy.config = MolmoAct2Config(checkpoint_path=str(tmp_path), action_mode="both")
 
-    with pytest.raises(ValueError, match="max_action_horizon"):
+    with pytest.raises(ValueError, match=missing):
         policy._load_hf_model()
 
 

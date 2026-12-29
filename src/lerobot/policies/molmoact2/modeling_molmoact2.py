@@ -373,6 +373,26 @@ def _resolve_inference_action_mode(
     return requested_mode
 
 
+def _reject_legacy_hf_config(checkpoint_location: str) -> None:
+    """Refuse an HF export from before the config fields were renamed.
+
+    The parsed config cannot tell: it fills a missing field with a default, so the horizon or the
+    action mode that the checkpoint was exported with would be replaced without a message.
+    """
+    config_path = os.path.join(checkpoint_location, "config.json")
+    if not os.path.isfile(config_path):
+        return  # the config loader reports a missing file
+    with open(config_path, encoding="utf-8") as f:
+        fields = json.load(f)
+    missing = [name for name in ("max_action_horizon", "action_mode") if name not in fields]
+    if missing:
+        raise ValueError(
+            f"MolmoAct2 HF checkpoint {checkpoint_location} does not define {missing} in config.json. "
+            "If this is a released MolmoAct2 checkpoint, refresh the local Hub cache with "
+            "`policy.checkpoint_force_download=true`."
+        )
+
+
 def _strict_load_safetensors_weights(model: torch.nn.Module, checkpoint_location: str) -> None:
     index_path = os.path.join(checkpoint_location, SAFE_WEIGHTS_INDEX_NAME)
     single_file_path = os.path.join(checkpoint_location, SAFE_WEIGHTS_NAME)
@@ -679,6 +699,7 @@ class MolmoAct2Policy(PreTrainedPolicy):
         storage_dtype = self.config.dtype
         if HFMolmoAct2Config is None or MolmoAct2ForConditionalGeneration is None:
             raise RuntimeError("transformers is required to load MolmoAct2 checkpoints.")
+        _reject_legacy_hf_config(checkpoint_location)
         hf_config = HFMolmoAct2Config.from_pretrained(
             checkpoint_location,
             token=_hf_token(),
@@ -712,16 +733,8 @@ class MolmoAct2Policy(PreTrainedPolicy):
                 f"MolmoAct2 released checkpoints must have max_action_dim=32, got {hf_max_action_dim}."
             )
 
-        if not hasattr(self.model.config, "max_action_horizon"):
-            raise ValueError("MolmoAct2 HF checkpoints must define `max_action_horizon`.")
         self._override_loaded_max_action_horizon(int(self.config.chunk_size))
 
-        if not hasattr(self.model.config, "action_mode"):
-            raise ValueError(
-                "MolmoAct2 HF checkpoints must define `action_mode`. If this is a released "
-                "MolmoAct2 checkpoint, refresh the local Hub cache with "
-                "`policy.checkpoint_force_download=true` after the updated files are pushed."
-            )
         checkpoint_action_mode = str(self.model.config.action_mode)
         _validate_checkpoint_action_mode(
             self.config,
