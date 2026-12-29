@@ -171,6 +171,7 @@ def _mark_action_context_dynamic(
 
 
 if TYPE_CHECKING or _transformers_available:
+    from transformers.initialization import no_init_weights
     from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
 
     from .molmoact2_hf_model.configuration_molmoact2 import MolmoAct2Config as HFMolmoAct2Config
@@ -237,6 +238,7 @@ def _load_hf_norm_metadata_for_tag(
                 checkpoint_path,
                 revision=revision,
                 force_download=force_download,
+                weights=False,
             )
         )
         config_path = checkpoint_location / "config.json"
@@ -646,9 +648,11 @@ class MolmoAct2Policy(PreTrainedPolicy):
         **kwargs: Any,
     ) -> MolmoAct2Policy:
         """Load a LeRobot checkpoint without silently accepting topology changes."""
+        # A strict load replaces every weight or fails, so the HF checkpoint below it need not be read.
         return super().from_pretrained(
             pretrained_name_or_path,
             strict=strict,
+            _load_base_weights=not strict,
             **kwargs,
         )
 
@@ -666,6 +670,7 @@ class MolmoAct2Policy(PreTrainedPolicy):
         *inputs,
         dataset_stats: dict[str, dict[str, Tensor]] | None = None,
         dataset_meta: Any | None = None,
+        _load_base_weights: bool = True,
         **kwargs,
     ):
         super().__init__(config, *inputs, **kwargs)
@@ -681,20 +686,22 @@ class MolmoAct2Policy(PreTrainedPolicy):
         self.action_tokenizer: Any | None = None
         self._compile_applied = False
         self._compiled_module_names: tuple[str, ...] = ()
-        self._load_hf_model()
+        self._load_hf_model(load_weights=_load_base_weights)
         _validate_inference_action_mode(self.config, self._checkpoint_action_mode)
         if self.config.train_mode_vlm == "lora":
             self._apply_lora_adapters()
         self._apply_compile()
         self.init_rtc_processor()
 
-    def _load_hf_model(self) -> None:
+    def _load_hf_model(self, *, load_weights: bool = True) -> None:
+        """Build the HF model; without ``load_weights`` its parameters are left uninitialized."""
         require_package("transformers", extra="molmoact2")
 
         checkpoint_location = _resolve_checkpoint_location(
             self.config.checkpoint_path,
             revision=self.config.checkpoint_revision,
             force_download=bool(self.config.checkpoint_force_download),
+            weights=load_weights,
         )
         storage_dtype = self.config.dtype
         if HFMolmoAct2Config is None or MolmoAct2ForConditionalGeneration is None:
@@ -707,13 +714,17 @@ class MolmoAct2Policy(PreTrainedPolicy):
         text_config = getattr(hf_config, "text_config", None)
         if text_config is not None and hasattr(text_config, "residual_dropout"):
             text_config.residual_dropout = float(self.config.llm_residual_dropout)
-        self.model = MolmoAct2ForConditionalGeneration.from_pretrained(
-            checkpoint_location,
-            config=hf_config,
-            dtype=storage_dtype,
-            low_cpu_mem_usage=True,
-            token=_hf_token(),
-        )
+        if load_weights:
+            self.model = MolmoAct2ForConditionalGeneration.from_pretrained(
+                checkpoint_location,
+                config=hf_config,
+                dtype=storage_dtype,
+                low_cpu_mem_usage=True,
+                token=_hf_token(),
+            )
+        else:
+            with no_init_weights():
+                self.model = MolmoAct2ForConditionalGeneration._from_config(hf_config, dtype=storage_dtype)
         # Keep Hub loading limited to local code plus safetensors, and verify the
         # local implementation exactly matches the checkpoint key space.
         self._apply_bfloat16_parameter_policy()
@@ -721,7 +732,8 @@ class MolmoAct2Policy(PreTrainedPolicy):
         # strict load. This preserves the checkpoint's original fp32 values for
         # the action expert and other fp32-targeted modules instead of widening
         # already-rounded bf16 tensors.
-        _strict_load_safetensors_weights(self.model, checkpoint_location)
+        if load_weights:
+            _strict_load_safetensors_weights(self.model, checkpoint_location)
         hf_max_action_dim = int(getattr(self.model.config, "max_action_dim", -1))
         if hf_max_action_dim != int(self.config.expected_max_action_dim):
             raise ValueError(

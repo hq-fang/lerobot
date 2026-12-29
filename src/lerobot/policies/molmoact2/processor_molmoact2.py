@@ -199,6 +199,7 @@ def _load_hf_norm_stats_for_tag(
                 checkpoint_path,
                 revision=revision,
                 force_download=force_download,
+                weights=False,
             )
         )
         config_path = checkpoint_location / "config.json"
@@ -769,6 +770,7 @@ class MolmoAct2PackInputsProcessorStep(ProcessorStep):
             self.checkpoint_path,
             revision=self.checkpoint_revision,
             force_download=bool(self.checkpoint_force_download),
+            weights=False,
         )
         self.processor = _load_local_molmoact2_processor(checkpoint_location)
         self.action_processor = None
