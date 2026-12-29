@@ -27,7 +27,7 @@ import math
 import re
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -1255,7 +1255,7 @@ def make_molmoact2_pre_post_processors_from_pretrained(
             postprocessor_overrides,
         )
     )
-    return load_pretrained_policy_processors(
+    preprocessor, postprocessor = load_pretrained_policy_processors(
         pretrained_path,
         revision=revision,
         preprocessor_overrides=prepared_preprocessor_overrides,
@@ -1264,6 +1264,16 @@ def make_molmoact2_pre_post_processors_from_pretrained(
         postprocessor_config_filename=postprocessor_config_filename,
         trust_remote_code=config.trust_remote_code,
     )
+    # The saved step holds the action mode the checkpoint was trained with, the config may hold another
+    # one. In "both" the step appends the tokenized target actions to the prompt, and a policy that
+    # trains in "continuous" does not hide them from the action expert.
+    preprocessor.steps = [
+        replace(step, action_mode=config.action_mode)
+        if isinstance(step, MolmoAct2PackInputsProcessorStep) and step.action_mode != config.action_mode
+        else step
+        for step in preprocessor.steps
+    ]
+    return preprocessor, postprocessor
 
 
 def make_molmoact2_pre_post_processors(
