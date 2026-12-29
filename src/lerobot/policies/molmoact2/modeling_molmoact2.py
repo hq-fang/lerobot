@@ -1930,6 +1930,10 @@ class MolmoAct2Policy(PreTrainedPolicy):
         reduction: str = "mean",
     ) -> tuple[Tensor, dict[str, Any]]:
         """Compute training loss under MolmoAct2's configured AMP policy."""
+        if self.training:
+            # From here on the weights belong to this objective, not to the checkpoint they came from.
+            # Evaluation in the same process has to use the prompt mask the reopened policy will use.
+            self._checkpoint_action_mode = self.config.action_mode
         with self._autocast_context():
             return self._forward_impl(batch, reduction=reduction)
 
