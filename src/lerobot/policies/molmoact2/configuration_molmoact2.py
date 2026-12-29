@@ -479,6 +479,9 @@ class MolmoAct2Config(PreTrainedConfig):
     def _migrate_pretrained_config(cls, config: dict[str, Any]) -> None:
         if "model_dtype" in config:
             config.setdefault("dtype", config.pop("model_dtype"))
+        # The first release allowed null here; the scheduler needs an int now.
+        if config.get("scheduler_decay_steps", 0) is None:
+            del config["scheduler_decay_steps"]
 
         legacy_flags = ("enable_lora_vlm", "enable_lora_action_expert", "train_action_expert_only")
         if not any(name in config for name in legacy_flags):

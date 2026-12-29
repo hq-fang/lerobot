@@ -82,3 +82,26 @@ def test_unknown_molmoact2_fields_still_fail(tmp_path):
     _write_config(tmp_path, enable_lora_vlm=False, typo=True)
     with pytest.raises(DecodingError, match="typo"):
         PreTrainedConfig.from_pretrained(tmp_path)
+
+
+def test_loads_legacy_null_scheduler_decay_steps(tmp_path):
+    # Shape of the released LIBERO checkpoint: retired flags, joint action mode, null decay steps.
+    _write_config(
+        tmp_path,
+        model_dtype="bfloat16",
+        action_mode="both",
+        inference_action_mode=None,
+        enable_lora_vlm=False,
+        enable_lora_action_expert=False,
+        train_action_expert_only=False,
+        scheduler_decay_steps=None,
+    )
+    cfg = PreTrainedConfig.from_pretrained(tmp_path, cli_overrides=["--inference_action_mode=continuous"])
+
+    assert cfg.dtype is torch.bfloat16
+    assert cfg.train_mode_vlm == "fft"
+    assert cfg.action_mode == "both"
+    assert cfg.inference_action_mode == "continuous"
+    assert cfg.scheduler_decay_steps == MolmoAct2Config(device="cpu").scheduler_decay_steps
+    optimizer = torch.optim.SGD([torch.nn.Parameter(torch.zeros(1))], lr=1.0)
+    assert cfg.get_scheduler_preset().build(optimizer, num_training_steps=10) is not None
