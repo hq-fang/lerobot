@@ -127,7 +127,7 @@ def test_molmoact2_checkpoint_loading_is_strict_by_default(monkeypatch, strict, 
         (
             MolmoAct2Policy,
             "/tmp/molmoact2-checkpoint",
-            {"strict": expected},
+            {"strict": expected, "_load_base_weights": not expected},
         )
     ]
 
@@ -955,7 +955,8 @@ def test_molmoact2_optimizer_uses_native_cuda_foreach(monkeypatch):
     assert "compensation" not in optimizer.state[float32_param]
 
 
-def test_molmoact2_checkpoint_download_ignores_remote_python(monkeypatch):
+@pytest.mark.parametrize(("weights", "ignored_weights"), [(True, []), (False, ["*.safetensors"])])
+def test_molmoact2_checkpoint_download_ignores_remote_python(monkeypatch, weights, ignored_weights):
     import huggingface_hub
 
     download_kwargs = {}
@@ -966,10 +967,12 @@ def test_molmoact2_checkpoint_download_ignores_remote_python(monkeypatch):
 
     monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_snapshot_download)
 
-    checkpoint_location = molmoact2_modeling._resolve_checkpoint_location("allenai/MolmoAct2")
+    checkpoint_location = molmoact2_modeling._resolve_checkpoint_location(
+        "allenai/MolmoAct2", weights=weights
+    )
 
     assert checkpoint_location == "/tmp/downloaded-molmoact2"
-    assert download_kwargs["ignore_patterns"] == ["*.py", "*.pyc", "__pycache__/*"]
+    assert download_kwargs["ignore_patterns"] == ["*.py", "*.pyc", "__pycache__/*", *ignored_weights]
 
 
 def test_local_molmoact2_processor_forces_left_padding(monkeypatch, tmp_path):
@@ -1630,7 +1633,7 @@ def test_molmoact2_norm_metadata_is_initialization_only(tmp_path, monkeypatch):
         return model
 
     monkeypatch.setattr(molmoact2_modeling, "_load_hf_norm_metadata_for_tag", fail_norm_tag_lookup)
-    monkeypatch.setattr(MolmoAct2Policy, "_load_hf_model", lambda self: None)
+    monkeypatch.setattr(MolmoAct2Policy, "_load_hf_model", lambda self, **kwargs: None)
     monkeypatch.setattr(MolmoAct2Policy, "_load_as_safetensor", classmethod(fake_load_as_safetensor))
     policy = MolmoAct2Policy.from_pretrained(checkpoint_path)
 
@@ -2958,10 +2961,61 @@ def test_load_hf_model_accepts_max_action_horizon_schema(monkeypatch):
     assert not hasattr(policy.model.config, "action_horizon")
     assert policy.model.config.max_action_horizon == 10
     assert policy._generation_action_horizon() == 10
-    assert resolved_kwargs == {"revision": "main", "force_download": True}
+    assert resolved_kwargs == {"revision": "main", "force_download": True, "weights": True}
     assert "trust_remote_code" not in config_kwargs
     assert "trust_remote_code" not in model_kwargs
     assert model_kwargs["dtype"] is torch.float32
+
+
+@pytest.mark.parametrize("load_weights", [None, False])
+def test_load_hf_model_reads_base_weights_unless_told_otherwise(monkeypatch, load_weights):
+    built_model = torch.nn.Module()
+    built_model.config = SimpleNamespace(
+        max_action_dim=32, max_action_horizon=30, action_mode="both", add_action_expert=True
+    )
+    built_model.model = torch.nn.Module()
+    resolved = {}
+
+    def fake_resolve_checkpoint_location(checkpoint_path, **kwargs):
+        resolved.update(kwargs)
+        return checkpoint_path
+
+    reads = []
+
+    def read_weights(*args, **kwargs):
+        reads.append("from_pretrained")
+        return built_model
+
+    monkeypatch.setattr(molmoact2_modeling, "_resolve_checkpoint_location", fake_resolve_checkpoint_location)
+    monkeypatch.setattr(
+        molmoact2_modeling,
+        "HFMolmoAct2Config",
+        SimpleNamespace(from_pretrained=lambda *args, **kwargs: SimpleNamespace()),
+    )
+    monkeypatch.setattr(
+        molmoact2_modeling,
+        "MolmoAct2ForConditionalGeneration",
+        SimpleNamespace(from_pretrained=read_weights, _from_config=lambda config, dtype: built_model),
+    )
+    monkeypatch.setattr(
+        molmoact2_modeling, "_strict_load_safetensors_weights", lambda *args: reads.append("strict load")
+    )
+    policy = object.__new__(MolmoAct2Policy)
+    torch.nn.Module.__init__(policy)
+    policy.config = MolmoAct2Config(
+        checkpoint_path="/tmp/hf-checkpoint",
+        train_mode_vlm="fft",
+        freeze_embedding=False,
+        dtype=torch.float32,
+    )
+    # A path alone does not promise that a full checkpoint will be loaded over the model.
+    policy.config.pretrained_path = "/tmp/lerobot-checkpoint"
+
+    policy._load_hf_model(**({} if load_weights is None else {"load_weights": load_weights}))
+
+    assert policy.model is built_model
+    assert resolved["weights"] is (load_weights is None)
+    assert reads == (["from_pretrained", "strict load"] if load_weights is None else [])
 
 
 def test_load_hf_model_chunk_size_overrides_larger_than_checkpoint_horizon(monkeypatch):

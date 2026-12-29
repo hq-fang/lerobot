@@ -33,8 +33,13 @@ def resolve_checkpoint_location(
     *,
     revision: str | None = None,
     force_download: bool = False,
+    weights: bool = True,
 ) -> str:
-    """Resolve a local or Hub checkpoint without downloading remote Python code."""
+    """Resolve a local or Hub checkpoint without downloading remote Python code.
+
+    With ``weights=False`` the weight files are left out as well, for callers that need only the
+    config, tokenizer or statistics.
+    """
     checkpoint_path = str(checkpoint_path or "").strip()
     if not checkpoint_path:
         raise ValueError("MolmoAct2 policy requires `checkpoint_path`.")
@@ -50,7 +55,7 @@ def resolve_checkpoint_location(
         repo_type="model",
         revision=revision,
         force_download=force_download,
-        ignore_patterns=["*.py", "*.pyc", "__pycache__/*"],
+        ignore_patterns=["*.py", "*.pyc", "__pycache__/*"] + ([] if weights else ["*.safetensors"]),
         token=hf_token(),
     )
 
