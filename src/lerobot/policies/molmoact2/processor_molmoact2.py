@@ -35,7 +35,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from lerobot.configs import FeatureType, PipelineFeatureType, PolicyFeature
+from lerobot.configs import FeatureType, NormalizationMode, PipelineFeatureType, PolicyFeature
 from lerobot.lerobot_types import EnvTransition, TransitionKey
 from lerobot.processor import (
     AddBatchDimensionProcessorStep,
@@ -633,6 +633,15 @@ def _normalization_masks_from_stats(
     return masks
 
 
+# The statistics that each mode maps to [-1, 1]. Mean/std and identity normalization have no such range.
+_NORMALIZATION_BOUNDS = {
+    NormalizationMode.QUANTILES: ("q01", "q99"),
+    NormalizationMode.QUANTILE10: ("q10", "q90"),
+    NormalizationMode.MIN_MAX: ("min", "max"),
+}
+_MIN_NORMALIZATION_RANGE = 1e-6
+
+
 class _MolmoAct2MaskedNormalizationMixin(_MaskedNormalizationBase):
     """Masks normalization to a per-feature subset; mixed into the Normalizer/Unnormalizer steps below."""
 
@@ -675,7 +684,38 @@ class _MolmoAct2MaskedNormalizationMixin(_MaskedNormalizationBase):
 @ProcessorStepRegistry.register(name="molmoact2_masked_normalizer")
 @dataclass
 class MolmoAct2MaskedNormalizerProcessorStep(_MolmoAct2MaskedNormalizationMixin, NormalizerProcessorStep):
-    pass
+    """Mask-aware normalizer that treats degenerate dimensions like the original MolmoAct2 trainer.
+
+    The original maps a normalized dimension with ``min == max`` to 0 and never divides by a range below 1e-6. The
+    shared normalizer maps the first to -1 and stretches the float noise of a nearly constant dimension to the whole
+    [-1, 1] range. The flag is saved with the processor and is off when a saved processor does not have it, so
+    checkpoints trained before it existed keep the inputs they were trained with.
+    """
+
+    handle_constant_dims: bool = False
+
+    def _apply_transform(
+        self, tensor: Tensor, key: str, feature_type: FeatureType, *, inverse: bool = False
+    ) -> Tensor:
+        transformed = super()._apply_transform(tensor, key, feature_type, inverse=inverse)
+        bounds = _NORMALIZATION_BOUNDS.get(self.norm_map.get(feature_type, NormalizationMode.IDENTITY))
+        stats = self._tensor_stats.get(key)
+        if inverse or not self.handle_constant_dims or bounds is None or stats is None:
+            return transformed
+
+        # A pass-through dimension is not unnormalized either, so its value must stay as it is.
+        mask = stats.get("mask")
+        normalized = torch.ones_like(stats[bounds[0]], dtype=torch.bool) if mask is None else mask.bool()
+        low, high = stats[bounds[0]], stats[bounds[1]]
+        narrow = normalized & (high - low < _MIN_NORMALIZATION_RANGE)
+        transformed = torch.where(narrow, 2.0 * (tensor - low) / _MIN_NORMALIZATION_RANGE - 1.0, transformed)
+        if "min" in stats and "max" in stats:
+            constant = normalized & (stats["min"] == stats["max"])
+            transformed = torch.where(constant, torch.zeros_like(transformed), transformed)
+        return transformed
+
+    def get_config(self) -> dict[str, Any]:
+        return {**super().get_config(), "handle_constant_dims": self.handle_constant_dims}
 
 
 @ProcessorStepRegistry.register(name="molmoact2_masked_unnormalizer")
@@ -1335,6 +1375,7 @@ def make_molmoact2_pre_post_processors(
             features={**config.input_features, **config.output_features},
             norm_map=config.normalization_mapping,
             stats=masked_dataset_stats,
+            handle_constant_dims=True,
         ),
         MolmoAct2ClampNormalizedProcessorStep(normalization_masks=normalization_masks),
         MolmoAct2PackInputsProcessorStep(

@@ -1871,6 +1871,74 @@ def test_molmoact2_clamp_normalized_respects_masked_gripper_dims():
         step({TransitionKey.OBSERVATION: {OBS_STATE: torch.tensor([[0.0, 1.2]])}})
 
 
+def _action_normalization_steps(monkeypatch, stats, mode):
+    monkeypatch.setattr(MolmoAct2PackInputsProcessorStep, "__post_init__", lambda self: None)
+    monkeypatch.setattr(MolmoAct2PackInputsProcessorStep, "__call__", lambda self, transition: transition)
+    dim = len(stats["min"])
+    cfg = MolmoAct2Config(
+        device="cpu",
+        image_keys=["observation.images.image"],
+        normalization_mapping={"VISUAL": NormalizationMode.IDENTITY, "STATE": mode, "ACTION": mode},
+        input_features={
+            "observation.images.image": PolicyFeature(type=FeatureType.VISUAL, shape=(3, 224, 224)),
+            OBS_STATE: PolicyFeature(type=FeatureType.STATE, shape=(dim,)),
+        },
+        output_features={ACTION: PolicyFeature(type=FeatureType.ACTION, shape=(dim,))},
+    )
+    preprocessor, postprocessor = make_molmoact2_pre_post_processors(
+        cfg, dataset_stats={ACTION: dict(stats), OBS_STATE: dict(stats)}
+    )
+
+    def normalize(values):
+        transition = {
+            TransitionKey.OBSERVATION: {OBS_STATE: torch.tensor(values)},
+            TransitionKey.ACTION: torch.tensor(values),
+        }
+        for step in preprocessor.steps:
+            if isinstance(step, (MolmoAct2MaskedNormalizerProcessorStep, MolmoAct2ClampNormalizedProcessorStep)):
+                transition = step(transition)
+        return transition[TransitionKey.ACTION], transition[TransitionKey.OBSERVATION][OBS_STATE]
+
+    return normalize, postprocessor
+
+
+@pytest.mark.parametrize("mode", [NormalizationMode.QUANTILES, NormalizationMode.MIN_MAX])
+def test_molmoact2_degenerate_dims_match_original_trainer(monkeypatch, mode):
+    # regular, constant, nearly constant (range 1e-7), constant pass-through gripper
+    stats = {
+        "min": [-1.0, 0.25, 0.0, 1.0],
+        "max": [1.0, 0.25, 1e-7, 1.0],
+        "q01": [-1.0, 0.25, 0.0, 1.0],
+        "q99": [1.0, 0.25, 1e-7, 1.0],
+        "mask": [True, True, True, False],
+    }
+    normalize, postprocessor = _action_normalization_steps(monkeypatch, stats, mode)
+
+    action, state = normalize([[0.5, 0.25, 1e-7, 1.0]])
+
+    expected = torch.tensor([[0.5, 0.0, -0.8, 1.0]])
+    torch.testing.assert_close(action, expected)
+    torch.testing.assert_close(state, expected)
+    torch.testing.assert_close(postprocessor(action), torch.tensor([[0.5, 0.25, 0.0, 1.0]]), atol=1e-6, rtol=0)
+
+
+def test_molmoact2_saved_normalizer_without_the_flag_keeps_constant_dims_at_minus_one():
+    config = {
+        "features": {ACTION: {"type": "ACTION", "shape": [1]}},
+        "norm_map": {"ACTION": "QUANTILES"},
+        "eps": 1e-8,
+    }
+    stats = {ACTION: {"q01": [0.25], "q99": [0.25], "min": [0.25], "max": [0.25]}}
+
+    old = MolmoAct2MaskedNormalizerProcessorStep(**config, stats=stats)
+    new = MolmoAct2MaskedNormalizerProcessorStep(**config, stats=stats, handle_constant_dims=True)
+
+    transition = {TransitionKey.ACTION: torch.tensor([[0.25]])}
+    assert old(transition)[TransitionKey.ACTION].item() == -1.0
+    assert new(transition)[TransitionKey.ACTION].item() == 0.0
+    assert new.get_config()["handle_constant_dims"] is True
+
+
 def test_molmoact2_normalize_gripper_true_keeps_all_dims_normalized(tmp_path):
     meta_dir = tmp_path / "meta"
     meta_dir.mkdir()
