@@ -760,7 +760,12 @@ def _capture_cuda_graph(
     if after_warmup is not None:
         after_warmup()
 
+    # Autocast keeps the bf16 copies of fp32 weights that the warmup made and frees them when the
+    # surrounding context ends. A graph captured with them would read freed memory on later replays,
+    # so the capture has to make its own copies, and nothing outside the graph may reuse those.
+    torch.clear_autocast_cache()
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
         output = fn()
+    torch.clear_autocast_cache()
     return graph, output
