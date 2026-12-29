@@ -1382,7 +1382,6 @@ class MolmoAct2Policy(PreTrainedPolicy):
             batch_size,
             action_compute_dtype,
         )
-        cross_mask = _expand_mask(cross_mask, num_flow_timesteps)
         self_mask = action_expert._build_self_attention_mask(
             action_attention_mask,
             actions.shape[1],
@@ -1457,9 +1456,6 @@ class MolmoAct2Policy(PreTrainedPolicy):
             k_norm = action_block.cross_attn.k_norm
             if k_norm is not None:
                 k_ctx = k_norm(k_ctx.transpose(1, 2)).transpose(1, 2)
-            if num_flow_timesteps != 1:
-                k_ctx = _expand_mask(k_ctx, num_flow_timesteps)
-                v_ctx = _expand_mask(v_ctx, num_flow_timesteps)
 
             if self.config.compile_model and use_gradient_checkpointing:
                 _mark_action_context_dynamic(k_ctx, v_ctx, cross_mask)
