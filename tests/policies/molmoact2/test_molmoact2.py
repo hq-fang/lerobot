@@ -21,6 +21,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import threading
 from collections import deque
 from contextlib import nullcontext
 from types import SimpleNamespace
@@ -1515,7 +1516,7 @@ def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
     monkeypatch.setattr(torch.cuda, "current_stream", lambda device=None: stream)
     monkeypatch.setattr(torch.cuda, "stream", lambda stream: nullcontext())
     monkeypatch.setattr(torch.cuda, "CUDAGraph", lambda: object())
-    monkeypatch.setattr(torch.cuda, "graph", lambda graph, stream: nullcontext())
+    monkeypatch.setattr(torch.cuda, "graph", lambda graph, **kwargs: nullcontext())
     linear = torch.nn.Linear(1, 1, bias=False)
     linear.weight.data.fill_(1)
     inputs = torch.ones(1, 1)
@@ -1556,7 +1557,7 @@ def test_new_cuda_graph_leaves_live_graphs_their_cublas_workspace(monkeypatch):
 
     default_stream = FakeStream()
 
-    def fake_graph(graph, stream=default_stream):
+    def fake_graph(graph, stream=default_stream, **kwargs):
         if stream.workspace is None:
             stream.workspace = {"alive": True}
         graph.stream, graph.workspace = stream, stream.workspace
@@ -1595,6 +1596,26 @@ def test_new_decode_graphs_are_captured_after_the_old_ones_are_dropped(monkeypat
     manager._get_depth_decode_graph(None, past_length=0, attention_bias=None, position_ids=None)
 
     assert seen == [None]
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA graphs need CUDA.")
+def test_cuda_graph_capture_survives_a_pin_memory_thread():
+    weight, inputs = torch.randn(8, 8, device="cuda"), torch.randn(8, 8, device="cuda")
+    pinned = []
+
+    def fn():
+        output = inputs @ weight
+        # What the data loader's thread does at any moment. The blocks stay alive, so that each call reaches CUDA.
+        thread = threading.Thread(target=lambda: pinned.append(torch.empty(1 << 20, pin_memory=True)))
+        thread.start()
+        thread.join()
+        return torch.tanh(output)
+
+    graph, output = hf_molmoact2_inference._capture_cuda_graph(fn, torch.cuda.Stream())
+    graph.replay()
+
+    assert len(pinned) == 2  # warmup and capture
+    torch.testing.assert_close(output, torch.tanh(inputs @ weight))
 
 
 def test_molmoact2_scheduler_auto_scales_to_training_steps():
