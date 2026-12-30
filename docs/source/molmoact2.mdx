@@ -541,8 +541,7 @@ differences from the original training repository are:
   rounding loss during full fine-tuning, but its bf16 Adam moments still do not
   exactly reproduce the original fp32 optimizer state.
 - The original repository uses its own FSDP/model-parallel training path. The
-  LeRobot port uses the standard LeRobot/Accelerate training path and has not
-  been tested for multi-node training.
+  LeRobot port uses the standard LeRobot/Accelerate training path.
 - The original repository can constrain discrete action generation to token
   sequences that decode to a full action chunk. The LeRobot port decodes
   greedily. If the model generates no action token, inference raises an error.
