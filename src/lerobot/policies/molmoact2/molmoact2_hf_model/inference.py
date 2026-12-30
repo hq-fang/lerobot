@@ -802,7 +802,9 @@ def _capture_cuda_graph(
     # so the capture has to make its own copies, and nothing outside the graph may reuse those.
     torch.clear_autocast_cache()
     graph = torch.cuda.CUDAGraph()
-    with torch.cuda.graph(graph, stream=stream):
+    # "thread_local": in an evaluation during training, the pin-memory thread of the data loader allocates memory
+    # at any moment. The default mode aborts the capture for such a call of another thread.
+    with torch.cuda.graph(graph, stream=stream, capture_error_mode="thread_local"):
         output = fn()
     torch.clear_autocast_cache()
     return graph, output
