@@ -1516,7 +1516,10 @@ def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
     monkeypatch.setattr(torch.cuda, "current_stream", lambda device=None: stream)
     monkeypatch.setattr(torch.cuda, "stream", lambda stream: nullcontext())
     monkeypatch.setattr(torch.cuda, "CUDAGraph", lambda: object())
-    monkeypatch.setattr(torch.cuda, "graph", lambda graph, **kwargs: nullcontext())
+    capture_kwargs = {}
+    monkeypatch.setattr(
+        torch.cuda, "graph", lambda graph, **kwargs: capture_kwargs.update(kwargs) or nullcontext()
+    )
     linear = torch.nn.Linear(1, 1, bias=False)
     linear.weight.data.fill_(1)
     inputs = torch.ones(1, 1)
@@ -1533,6 +1536,8 @@ def test_cuda_graph_capture_makes_its_own_weight_casts(monkeypatch):
 
     assert output.item() == 2
     assert outside.item() == 3
+    # Another thread, such as the data loader's, may call CUDA during the capture.
+    assert capture_kwargs["capture_error_mode"] == "thread_local"
 
 
 def test_new_cuda_graph_leaves_live_graphs_their_cublas_workspace(monkeypatch):
