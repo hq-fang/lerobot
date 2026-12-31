@@ -1314,17 +1314,12 @@ class MolmoAct2Policy(PreTrainedPolicy):
         if isinstance(attention_mask, dict):
             causal_mask_mapping = attention_mask
         else:
-            # The official native fine-tuning config explicitly sets
-            # ``bi_directional_attn=None``. The converted HF processor still
-            # emits image ``token_type_ids`` for inference compatibility, but
-            # forwarding them here would silently make all image tokens
-            # bidirectional and change every VLM KV state seen by the action
-            # expert. Keep joint flow training causal to match the model's
-            # pretraining/fine-tuning recipe; inference remains unchanged.
+            # Train with the mask that inference uses: the image tokens of the prompt see each other. The released
+            # fine-tuned weights fit this mask better than a fully causal one.
             causal_mask_mapping = backbone._build_native_attention_bias(
                 inputs_embeds=inputs_embeds,
                 attention_mask=attention_mask,
-                token_type_ids=None,
+                token_type_ids=model_inputs.get("token_type_ids"),
                 past_key_values=None,
             )
         return inputs_embeds, causal_mask_mapping, position_ids, cache_position

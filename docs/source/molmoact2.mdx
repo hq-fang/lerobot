@@ -540,6 +540,10 @@ differences from the original training repository are:
   under bf16 autocast. A bf16 update-compensation tensor reduces parameter
   rounding loss during full fine-tuning, but its bf16 Adam moments still do not
   exactly reproduce the original fp32 optimizer state.
+- This LeRobot port trains with the attention mask that it uses at inference, in
+  which the image tokens of the prompt also attend to each other. A run of the
+  original trainer whose config leaves `bi_directional_attn` unset lets every
+  token attend to earlier tokens only.
 - The original repository uses its own FSDP/model-parallel training path. The
   LeRobot port uses the standard LeRobot/Accelerate training path and has not
   been tested for multi-node training.

@@ -1258,16 +1258,19 @@ def test_joint_training_fallback_positions_ignore_left_padding():
         dtype=torch.long,
     )
 
+    token_type_ids = torch.tensor([[0, 0, 0, 1, 1], [0, 0, 1, 1, 0]])
+
     _embeddings, _causal_mask, position_ids, _cache_position = policy._prepare_joint_training_backbone_inputs(
         {
             "inputs_embeds": torch.ones(2, 5, 4),
             "attention_mask": attention_mask,
-            "token_type_ids": torch.ones(2, 5, dtype=torch.long),
+            "token_type_ids": token_type_ids,
         }
     )
 
     assert torch.equal(position_ids, _position_ids_from_attention_mask(attention_mask))
-    assert captured_attention_kwargs[0]["token_type_ids"] is None
+    # Training builds the same mask as inference, in which the image tokens see each other.
+    assert captured_attention_kwargs[0]["token_type_ids"] is token_type_ids
 
 
 def test_vendored_text_model_fallback_positions_ignore_left_padding(monkeypatch):
