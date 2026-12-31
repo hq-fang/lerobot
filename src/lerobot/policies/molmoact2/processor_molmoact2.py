@@ -35,7 +35,7 @@ import numpy as np
 import torch
 from torch import Tensor
 
-from lerobot.configs import FeatureType, PipelineFeatureType, PolicyFeature
+from lerobot.configs import FeatureType, NormalizationMode, PipelineFeatureType, PolicyFeature
 from lerobot.lerobot_types import EnvTransition, TransitionKey
 from lerobot.processor import (
     AddBatchDimensionProcessorStep,
@@ -633,6 +633,21 @@ def _normalization_masks_from_stats(
     return masks
 
 
+# The statistics that each mode maps to [-1, 1]. Mean/std and identity normalization have no such range.
+_NORMALIZATION_BOUNDS = {
+    NormalizationMode.QUANTILES: ("q01", "q99"),
+    NormalizationMode.QUANTILE10: ("q10", "q90"),
+    NormalizationMode.MIN_MAX: ("min", "max"),
+}
+_MIN_NORMALIZATION_RANGE = 1e-6
+
+
+def _is_bounded(config: MolmoAct2Config, feature_type: FeatureType) -> bool:
+    """Whether the feature's normalized values are meant to lie in [-1, 1]."""
+    mode = config.normalization_mapping.get(feature_type.value, NormalizationMode.IDENTITY)
+    return NormalizationMode(mode) in _NORMALIZATION_BOUNDS
+
+
 class _MolmoAct2MaskedNormalizationMixin(_MaskedNormalizationBase):
     """Masks normalization to a per-feature subset; mixed into the Normalizer/Unnormalizer steps below."""
 
@@ -675,7 +690,42 @@ class _MolmoAct2MaskedNormalizationMixin(_MaskedNormalizationBase):
 @ProcessorStepRegistry.register(name="molmoact2_masked_normalizer")
 @dataclass
 class MolmoAct2MaskedNormalizerProcessorStep(_MolmoAct2MaskedNormalizationMixin, NormalizerProcessorStep):
-    pass
+    """Mask-aware normalizer that treats degenerate dimensions like the original MolmoAct2 trainer.
+
+    The original never divides by a range or a standard deviation below 1e-6, and with a bounded mode it maps a
+    normalized dimension with ``min == max`` to 0. The shared normalizer maps such a dimension to -1 and stretches the
+    float noise of a nearly constant dimension to the whole [-1, 1] range. The flag is saved with the processor and is
+    off when a saved processor does not have it, so checkpoints trained before it existed keep the inputs they were
+    trained with.
+    """
+
+    handle_constant_dims: bool = False
+
+    def _apply_transform(
+        self, tensor: Tensor, key: str, feature_type: FeatureType, *, inverse: bool = False
+    ) -> Tensor:
+        transformed = super()._apply_transform(tensor, key, feature_type, inverse=inverse)
+        mode = self.norm_map.get(feature_type, NormalizationMode.IDENTITY)
+        stats = self._tensor_stats.get(key)
+        if inverse or not self.handle_constant_dims or stats is None or mode == NormalizationMode.IDENTITY:
+            return transformed
+
+        # A pass-through dimension is not unnormalized either, so its value must stay as it is.
+        mask = stats.get("mask")
+        normalized = torch.tensor(True, device=tensor.device) if mask is None else mask.bool()
+        if mode not in _NORMALIZATION_BOUNDS:
+            std = stats["std"].clamp_min(_MIN_NORMALIZATION_RANGE)
+            return torch.where(normalized, (tensor - stats["mean"]) / std, transformed)
+        low, high = (stats[name] for name in _NORMALIZATION_BOUNDS[mode])
+        narrow = normalized & (high - low < _MIN_NORMALIZATION_RANGE)
+        transformed = torch.where(narrow, 2.0 * (tensor - low) / _MIN_NORMALIZATION_RANGE - 1.0, transformed)
+        if "min" in stats and "max" in stats:
+            constant = normalized & (stats["min"] == stats["max"])
+            transformed = torch.where(constant, torch.zeros_like(transformed), transformed)
+        return transformed
+
+    def get_config(self) -> dict[str, Any]:
+        return {**super().get_config(), "handle_constant_dims": self.handle_constant_dims}
 
 
 @ProcessorStepRegistry.register(name="molmoact2_masked_unnormalizer")
@@ -687,9 +737,15 @@ class MolmoAct2MaskedUnnormalizerProcessorStep(_MolmoAct2MaskedNormalizationMixi
 @ProcessorStepRegistry.register(name="molmoact2_clamp_normalized")
 @dataclass
 class MolmoAct2ClampNormalizedProcessorStep(ProcessorStep):
-    """Clamp q01/q99-normalized state and action to the range used by the old trainer."""
+    """Clamp state and action to [-1, 1] when their normalization maps to that range, like the old trainer.
+
+    ``clamp_state`` and ``clamp_action`` are off for mean/std and identity normalization, whose values are not
+    bounded. They are on when a saved processor does not have them.
+    """
 
     normalization_masks: dict[str, list[bool]] | None = None
+    clamp_state: bool = True
+    clamp_action: bool = True
 
     @staticmethod
     def _broadcast_feature_mask(mask: list[bool], tensor: Tensor) -> Tensor | None:
@@ -724,12 +780,12 @@ class MolmoAct2ClampNormalizedProcessorStep(ProcessorStep):
     def __call__(self, transition: EnvTransition) -> EnvTransition:
         transition = transition.copy()
         observation = transition.get(TransitionKey.OBSERVATION)
-        if isinstance(observation, dict) and OBS_STATE in observation:
+        if self.clamp_state and isinstance(observation, dict) and OBS_STATE in observation:
             observation = observation.copy()
             observation[OBS_STATE] = self._clamp_tensor(torch.as_tensor(observation[OBS_STATE]), OBS_STATE)
             transition[TransitionKey.OBSERVATION] = observation
         action = transition.get(TransitionKey.ACTION)
-        if action is not None:
+        if self.clamp_action and action is not None:
             transition[TransitionKey.ACTION] = self._clamp_tensor(torch.as_tensor(action), ACTION)
         return transition
 
@@ -739,7 +795,11 @@ class MolmoAct2ClampNormalizedProcessorStep(ProcessorStep):
         return features
 
     def get_config(self) -> dict[str, Any]:
-        return {"normalization_masks": deepcopy(self.normalization_masks)}
+        return {
+            "normalization_masks": deepcopy(self.normalization_masks),
+            "clamp_state": self.clamp_state,
+            "clamp_action": self.clamp_action,
+        }
 
 
 @ProcessorStepRegistry.register(name="molmoact2_pack_inputs")
@@ -1151,10 +1211,17 @@ class MolmoAct2ActionFrameTransformStep(PolicyActionProcessorStep):
 @ProcessorStepRegistry.register(name="molmoact2_clamp_action")
 @dataclass
 class MolmoAct2ClampActionProcessorStep(PolicyActionProcessorStep):
+    """Clamp predicted normalized actions to [-1, 1]; disabled when the action normalization has no such range."""
+
     skip_if_missing = True
 
+    enabled: bool = True
+
     def action(self, action: PolicyAction) -> PolicyAction:
-        return action.clamp(-1.0, 1.0)
+        return action.clamp(-1.0, 1.0) if self.enabled else action
+
+    def get_config(self) -> dict[str, Any]:
+        return {"enabled": self.enabled}
 
     def transform_features(
         self, features: dict[PipelineFeatureType, dict[str, PolicyFeature]]
@@ -1209,15 +1276,25 @@ def _prepare_pretrained_processor_overrides(
             dataset_feature_names=config.dataset_feature_names,
         )
         normalization_masks = _normalization_masks_from_stats(masked_stats)
+        # A saved normalizer may lack the floor of the standard deviation, and its values are not clamped anymore.
+        normalizer_stats = deepcopy(masked_stats) or {}
+        for key, feature_type in ((ACTION, FeatureType.ACTION), (OBS_STATE, FeatureType.STATE)):
+            std = normalizer_stats.get(key, {}).get("std")
+            if std is not None and not _is_bounded(config, feature_type):
+                normalizer_stats[key]["std"] = torch.as_tensor(std).clamp_min(_MIN_NORMALIZATION_RANGE)
         translated_preprocessor_overrides.setdefault("molmoact2_masked_normalizer", {})["stats"] = (
-            masked_stats
+            normalizer_stats
         )
         translated_postprocessor_overrides.setdefault("molmoact2_masked_unnormalizer", {})["stats"] = (
             masked_stats
         )
-        translated_preprocessor_overrides.setdefault("molmoact2_clamp_normalized", {})[
-            "normalization_masks"
-        ] = normalization_masks
+        clamp_overrides = translated_preprocessor_overrides.setdefault("molmoact2_clamp_normalized", {})
+        clamp_overrides["normalization_masks"] = normalization_masks
+        clamp_overrides["clamp_state"] = _is_bounded(config, FeatureType.STATE)
+        clamp_overrides["clamp_action"] = _is_bounded(config, FeatureType.ACTION)
+        translated_postprocessor_overrides.setdefault("molmoact2_clamp_action", {})["enabled"] = _is_bounded(
+            config, FeatureType.ACTION
+        )
 
     return translated_preprocessor_overrides, translated_postprocessor_overrides
 
@@ -1335,8 +1412,13 @@ def make_molmoact2_pre_post_processors(
             features={**config.input_features, **config.output_features},
             norm_map=config.normalization_mapping,
             stats=masked_dataset_stats,
+            handle_constant_dims=True,
         ),
-        MolmoAct2ClampNormalizedProcessorStep(normalization_masks=normalization_masks),
+        MolmoAct2ClampNormalizedProcessorStep(
+            normalization_masks=normalization_masks,
+            clamp_state=_is_bounded(config, FeatureType.STATE),
+            clamp_action=_is_bounded(config, FeatureType.ACTION),
+        ),
         MolmoAct2PackInputsProcessorStep(
             checkpoint_path=config.checkpoint_path,
             checkpoint_revision=config.checkpoint_revision,
@@ -1360,7 +1442,7 @@ def make_molmoact2_pre_post_processors(
     ]
 
     output_steps: list[ProcessorStep] = [
-        MolmoAct2ClampActionProcessorStep(),
+        MolmoAct2ClampActionProcessorStep(enabled=_is_bounded(config, FeatureType.ACTION)),
         MolmoAct2MaskedUnnormalizerProcessorStep(
             features=config.output_features,
             norm_map=config.normalization_mapping,
